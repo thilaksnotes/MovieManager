@@ -8,7 +8,7 @@
 
   const API_CONFIG = {
     enabled: true,
-    url: "https://script.google.com/macros/s/AKfycbzHltMfXjsKxuu0sEn7ljPYpDez4Eq3Rto7gpcfIOtMgCDWHHyEvXeJUu7N62mfeai3/exec"
+    url: "https://script.google.com/macros/s/AKfycbzG24qcqXcwByGQjJwzje8muUraY1xFiGrswbr8pLNSl_lZioq__74RZWU4lh69cNpw/exec"
   };
 
   const SAMPLE_DASHBOARD = {
