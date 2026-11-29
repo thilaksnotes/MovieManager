@@ -206,66 +206,60 @@ async function saveLiveEntry(entry, allowDuplicate = false) {
     renderAll();
   }
 
-  function setModeStatus(mode) {
+  function setModeStatus(mode, detail = "") {
     const live = mode === "live";
-    $("#sidebarModeTitle").textContent = live ? "Connected" : "Preview mode";
-    $("#sidebarModeDetail").textContent = live ? "Google Sheets" : "Sample data only";
-    $("#chartNote").textContent = live ? "From spreadsheet date-allocation calculations" : "Sample monthly distribution";
+    $("#sidebarModeTitle").textContent = live ? "Connected" : mode === "loading" ? "Connecting…" : "Connection unavailable";
+    $("#sidebarModeDetail").textContent = live ? "Google Sheets live data" : (detail || "Showing sample data");
+    const tag = $("#connectionTag");
+    if (tag) tag.textContent = live ? "LIVE DATA" : mode === "loading" ? "CONNECTING" : "CONNECTION ISSUE";
+    const note = $("#chartNote");
+    if (note) note.textContent = live ? "Monthly watch time from Google Sheets" : "Sample monthly distribution";
+  }
+
+  function getValidRating(entry) {
+    if (entry.rating === "" || entry.rating === null || entry.rating === undefined) return null;
+    const value = Number(entry.rating);
+    return Number.isFinite(value) && value >= 0 && value <= 10 ? value : null;
+  }
+
+  function calculateAverageRating(list) {
+    const ratings = list.map(getValidRating).filter(value => value !== null);
+    return { average: ratings.length ? ratings.reduce((sum, value) => sum + value, 0) / ratings.length : null, count: ratings.length };
   }
 
   function renderStats() {
-    const summary = dashboardData.summary || {};
-    $("#trendTotal").textContent = formatMinutes(summary.totalWatchMinutes);
-
-    // Calculate from the full history returned by the API rather than trusting
-    // a potentially stale/pre-rounded summary value.
-    const ratedEntries = entries.filter(entry =>
-      entry.rating !== "" && entry.rating !== null && entry.rating !== undefined &&
-      Number.isFinite(Number(entry.rating))
-    );
-    const average = ratedEntries.length
-      ? ratedEntries.reduce((total, entry) => total + Number(entry.rating), 0) / ratedEntries.length
-      : NaN;
-    $("#statRating").textContent = Number.isFinite(average) ? average.toFixed(1) : "—";
-    $("#ratedCount").textContent = `${ratedEntries.length} rated ${ratedEntries.length === 1 ? "entry" : "entries"}`;
-    $(".rating-meter span").style.width = `${Math.min(100, Math.max(0, Number.isFinite(average) ? average * 10 : 0))}%`;
-    $(".rating-stars").setAttribute("aria-label",
-      Number.isFinite(average) ? `Average rating ${average.toFixed(1)} out of 10` : "No ratings yet");
+    const rated = calculateAverageRating(entries);
+    const rating = rated.average;
+    $("#statRating").textContent = rating === null ? "—" : rating.toFixed(2).replace(/\\.?0+$/, "");
+    $("#ratedCount").textContent = `${rated.count} rated ${rated.count === 1 ? "entry" : "entries"}`;
+    $(".rating-meter span").style.width = `${rating === null ? 0 : Math.min(100, Math.max(0, rating * 10))}%`;
+    const stars = $("#ratingStars");
+    if (stars) {
+      const full = rating === null ? 0 : Math.round(rating);
+      stars.innerHTML = "★".repeat(full) + `<span>${"★".repeat(10 - full)}</span>`;
+      stars.setAttribute("aria-label", rating === null ? "No ratings yet" : `Average rating ${rating.toFixed(2)} out of 10`);
+    }
 
     const trend = Array.isArray(dashboardData.monthlyTrend) ? dashboardData.monthlyTrend : [];
-    const lastFourMonths = trend.slice(-4);
-    const monthlyCards = lastFourMonths.map(month => {
-      const monthEntries = entries.filter(entry => {
-        const ratingDate = getEndDate(entry);
-        return ratingDate && ratingDate.slice(0, 7) === month.month &&
-          entry.rating !== "" && entry.rating !== null && entry.rating !== undefined &&
-          Number.isFinite(Number(entry.rating));
-      });
-      const monthAverage = monthEntries.length
-        ? monthEntries.reduce((total, entry) => total + Number(entry.rating), 0) / monthEntries.length
-        : NaN;
-      return `<article class="stat-card month-stat-card">
-        <div class="stat-top"><span>${escapeHtml(monthLabel(month.month))}</span><span class="stat-symbol violet">◷</span></div>
-        <div class="stat-value compact">${escapeHtml(formatMinutes(month.watchMinutes || 0))}</div>
-        <div class="stat-foot">Watch time</div>
-        <div class="month-rating"><span>Average rating</span><strong>${Number.isFinite(monthAverage) ? monthAverage.toFixed(1) + " / 10" : "—"}</strong></div>
-        <div class="month-rating-foot">${monthEntries.length} ${monthEntries.length === 1 ? "rated title" : "rated titles"}</div>
-      </article>`;
-    }).join("");
-    $("#monthlyStats").innerHTML = monthlyCards || `<div class="empty-months">Monthly statistics will appear when watch history is available.</div>`;
+    const monthMap = new Map(trend.map(item => [String(item.month), Number(item.watchMinutes) || 0]));
+    const months = [...monthMap.keys()].sort().slice(-4);
+    const latestMonth = months.length ? months[months.length - 1] : "";
+    const monthKeys = months.length === 4 ? months : [...Array(4 - months.length).fill(""), ...months];
 
-    const current = dashboardData.currentMonth || {};
-    $("#currentMonthLabel").textContent = `${monthLabel(current.month)} watch time`;
-    $("#currentMonthTotal").textContent = formatMinutes(current.watchMinutes || 0);
-    const change = Number(current.changePercent);
-    const changeElement = $("#monthChange");
-    if (Number.isFinite(change)) {
-      changeElement.textContent = `${change > 0 ? "+" : ""}${change.toFixed(1)}% vs previous month`;
-      changeElement.className = `month-change ${change > 0 ? "positive" : change < 0 ? "negative" : "neutral"}`;
-    } else {
-      changeElement.textContent = "No comparison available";
-      changeElement.className = "month-change neutral";
-    }
+    monthKeys.forEach((month, index) => {
+      const monthEntries = entries.filter(entry => {
+        const date = getEndDate(entry);
+        return month && date && date.slice(0, 7) === month;
+      });
+      const monthRated = calculateAverageRating(monthEntries);
+      const label = month ? monthLabel(month) : "No data";
+      const time = month ? formatMinutes(monthMap.get(month) || 0) : "—";
+      $(`#monthLabel${index}`).textContent = label;
+      $(`#monthTime${index}`).textContent = time;
+      $(`#monthRating${index}`).textContent = monthRated.count
+        ? `Average rating ${monthRated.average.toFixed(1)} / 10 · ${monthRated.count} rated`
+        : "No rated titles this month";
+    });
   }
 
   function renderChart() {
@@ -300,10 +294,12 @@ async function saveLiveEntry(entry, allowDuplicate = false) {
   }
 
   function renderRecent() {
-    $("#recentRows").innerHTML = sortedEntries().slice(0, 5).map(entry => `
+    const recent = sortedEntries().slice(0, 5);
+    $("#recentRows").innerHTML = recent.length ? recent.map(entry => `
       <tr><td>${titleMarkup(entry)}</td><td>${typeMarkup(entry.type)}</td>
       <td>${escapeHtml(entry.language || "—")}</td><td>${ratingMarkup(entry.rating)}</td>
-      <td>${escapeHtml(formatDate(getEndDate(entry)))}</td></tr>`).join("");
+      <td>${escapeHtml(formatDate(getEndDate(entry)))}</td></tr>`).join("")
+      : '<tr><td colspan="5" class="recent-empty">No watch entries are available. Check the Google Sheets connection or add a title.</td></tr>';
   }
 
   function populateLanguages() {
@@ -437,7 +433,6 @@ async function saveLiveEntry(entry, allowDuplicate = false) {
     $$("[data-view]").forEach(button => button.addEventListener("click", () => navigate(button.dataset.view)));
     $$("[data-go]").forEach(button => button.addEventListener("click", () => navigate(button.dataset.go)));
     $("#mobileMenu").addEventListener("click", () => $("#sidebar").classList.toggle("open"));
-    $("#dismissBanner").addEventListener("click", () => $(".demo-banner").classList.add("hidden"));
     $("#historySearch").addEventListener("input", renderHistory);
     $("#typeFilter").addEventListener("change", renderHistory);
     $("#languageFilter").addEventListener("change", renderHistory);
@@ -497,16 +492,16 @@ $("#addAnyway").addEventListener("click", async () => {
 
   async function init() {
     bindEvents();
-    setModeStatus("preview");
+    setModeStatus("loading", "Connecting to Google Sheets…");
     renderAll();
 
-    // Load the live dashboard and watch history when the API is configured.
     if (API_CONFIG.enabled && API_CONFIG.url) {
       try {
         await loadLiveReadData();
       } catch (error) {
-        setModeStatus("preview");
-        showToast(`Live data could not be loaded: ${error.message}`);
+        setModeStatus("error", "Check Apps Script deployment");
+        $("#recentRows").innerHTML = `<tr><td colspan="5" class="recent-empty">Google Sheets could not be loaded: ${escapeHtml(error.message)}. Verify the Apps Script web app URL and deployment version.</td></tr>`;
+        showToast(`Google Sheets connection failed: ${error.message}`);
       }
     }
   }

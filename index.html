@@ -45,20 +45,25 @@
           <button class="primary-btn" data-go="add"><span>＋</span> Add a title</button>
         </div>
 
-        <div class="stats-grid monthly-stats-grid" id="monthlyStats"></div>
+        <div class="stats-grid monthly-stats-grid" id="monthlyStats">
+          <article class="stat-card monthly-stat-card"><div class="stat-top"><span id="monthLabel0">Month</span><span class="stat-symbol violet">◷</span></div><div class="stat-value compact" id="monthTime0">—</div><div class="stat-foot" id="monthRating0">Average rating —</div></article>
+          <article class="stat-card monthly-stat-card"><div class="stat-top"><span id="monthLabel1">Month</span><span class="stat-symbol blue">◷</span></div><div class="stat-value compact" id="monthTime1">—</div><div class="stat-foot" id="monthRating1">Average rating —</div></article>
+          <article class="stat-card monthly-stat-card"><div class="stat-top"><span id="monthLabel2">Month</span><span class="stat-symbol amber">◷</span></div><div class="stat-value compact" id="monthTime2">—</div><div class="stat-foot" id="monthRating2">Average rating —</div></article>
+          <article class="stat-card monthly-stat-card"><div class="stat-top"><span id="monthLabel3">Month</span><span class="stat-symbol green">◷</span></div><div class="stat-value compact" id="monthTime3">—</div><div class="stat-foot" id="monthRating3">Average rating —</div></article>
+        </div>
 
         <div class="content-grid">
           <article class="panel trend-panel">
-            <div class="panel-heading"><div><h2>Viewing overview</h2><p>How your watch time adds up</p></div><span class="small-tag">SAMPLE DATA</span></div>
-            <div class="trend-summary"><strong id="trendTotal">395h 31m</strong><span>total recorded watch time</span></div>
-            <div class="month-summary"><span id="currentMonthLabel">Current month</span><strong id="currentMonthTotal">—</strong><span id="monthChange" class="month-change">Live data not connected</span></div>
+            <div class="panel-heading"><div><h2>Viewing overview</h2><p>How your watch time adds up</p></div><span class="small-tag" id="connectionTag">LOADING</span></div>
+            
+            
             <div class="chart" id="monthlyChart" role="img" aria-label="Monthly watch-time chart"></div>
             <div class="chart-legend"><span><i></i> Watch time (hours)</span><span class="chart-note" id="chartNote">Sample monthly distribution</span></div>
           </article>
           <article class="panel rating-panel">
             <div class="panel-heading"><div><h2>Your ratings</h2><p>A quick read on your taste</p></div><span class="stat-symbol amber">★</span></div>
             <div class="rating-score"><strong id="statRating">7.3</strong><span>/ 10</span></div>
-            <div class="rating-stars" aria-label="Average rating 7.3 out of 10">★★★★★★★<span>★★★</span></div>
+            <div class="rating-stars" id="ratingStars" aria-label="Average rating">★★★★★★★<span>★★★</span></div>
             <div class="rating-meter"><span style="width:73%"></span></div>
             <div class="rating-caption"><span>Average rating</span><strong id="ratedCount">137 rated entries</strong></div>
             <div class="rating-tip"><span>✦</span><p>Your ratings help you remember the stories that stayed with you.</p></div>
@@ -101,7 +106,7 @@
         </div>
       </section>
 
-      <footer class="app-footer"><span>ScreenLog <span class="footer-dot">·</span> Personal watch journal</span></footer>
+      <footer class="app-footer"><span>ScreenLog <span class="footer-dot">·</span> Personal watch journal</span><span>Frontend preview <span class="footer-dot">·</span> Not connected to Sheets</span></footer>
     </main>
   </div>
 
