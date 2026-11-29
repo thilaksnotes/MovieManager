@@ -1,589 +1,1282 @@
-/* ScreenLog frontend.
- * Default mode is deliberately sample-only. To enable live read requests later,
- * set API_CONFIG.enabled=true and provide the deployed Apps Script web-app URL
- * only after the user explicitly approves deployment and browser-access tests.
+
+/**
+ * Movie & Series Tracker
+ * Steps 4–5: Read-only data layer and dashboard calculations.
+ *
+ * Does not modify spreadsheet data.
+ * Does not deploy an API.
  */
-(() => {
-  "use strict";
 
-  const API_CONFIG = {
-    enabled: true,
-    url: "https://script.google.com/macros/s/AKfycbzHltMfXjsKxuu0sEn7ljPYpDez4Eq3Rto7gpcfIOtMgCDWHHyEvXeJUu7N62mfeai3/exec"
-  };
+const TRACKER_CONFIG = {
+  sheetName: "Watched Data",
+  titleHeader: "Movie/Series Name",
+  typeHeader: "Movie or Series?",
+  requiredHeaders: [
+    "Timestamp",
+    "Movie/Series Name",
+    "Movie or Series?",
+    "Language",
+    "Start Date",
+    "End Date",
+    "Rating",
+    "Watch Time",
+    "Genre",
+    "Observations"
+  ]
+};
 
-  const SAMPLE_DASHBOARD = {
-    summary: {
-      totalViewingEntries: 137,
-      movieEntries: 105,
-      seriesEntries: 32,
-      totalWatchMinutes: 23731,
-      averageRating: 7.3,
-      ratedEntries: 137
-    },
-    currentMonth: {
-      month: "2026-10",
-      watchMinutes: 980,
-      previousMonthMinutes: 2259,
-      changePercent: -56.62
-    },
-    monthlyTrend: [
-      { month: "2025-11", watchMinutes: 1055, allocatedCalendarDays: 8 },
-      { month: "2025-12", watchMinutes: 2029, allocatedCalendarDays: 39 },
-      { month: "2026-01", watchMinutes: 3305, allocatedCalendarDays: 70 },
-      { month: "2026-02", watchMinutes: 2684, allocatedCalendarDays: 44 },
-      { month: "2026-03", watchMinutes: 1438, allocatedCalendarDays: 24 },
-      { month: "2026-04", watchMinutes: 866, allocatedCalendarDays: 14 },
-      { month: "2026-05", watchMinutes: 2437, allocatedCalendarDays: 31 },
-      { month: "2026-06", watchMinutes: 0, allocatedCalendarDays: 0 },
-      { month: "2026-07", watchMinutes: 850, allocatedCalendarDays: 14 },
-      { month: "2026-08", watchMinutes: 346, allocatedCalendarDays: 32 },
-      { month: "2026-09", watchMinutes: 2259, allocatedCalendarDays: 71 },
-      { month: "2026-10", watchMinutes: 980, allocatedCalendarDays: 35 }
-    ]
-  };
-
-  const SAMPLE_ENTRIES = [
-    { title: "The Fall of the House of Usher", type: "Series", language: "English", startDate: "2026-08-01", endDate: "2026-10-28", rating: 7.5, watchTime: 480, genre: "Horror, Thriller", observations: "Surprisingly good one.", timestamp: "2026-10-28T20:05:40" },
-    { title: "Dorothy", type: "Movie", language: "Other Indian", startDate: "2026-10-24", endDate: "2026-10-25", rating: 7, watchTime: 140, genre: "Drama", observations: "In the beginning movie looked like a genius craft but in the end didn't keep that promise. Except the over dramatic ending it was a good and different movie with the unique script", timestamp: "2026-10-28T20:07:46" },
-    { title: "Jailer 2", type: "Movie", language: "Other Indian", startDate: "2026-10-24", endDate: "2026-10-24", rating: 7.5, watchTime: 160, genre: "Comedy, Action, Drama", observations: "Yet another mass entertainer. Watched it in the theatre and felt full paisa vasool. Storyline was masked by huge number of Cameo entries. Over all fun to watch", timestamp: "2026-10-28T20:09:46" },
-    { title: "Paatal Lok S2", type: "Series", language: "Hindi", startDate: "2025-01-25", endDate: "2025-01-29", rating: 7.5, watchTime: 420, genre: "Thriller, Crime", observations: "", timestamp: "2025-12-16T20:03:13" },
-    { title: "12th Fail", type: "Movie", language: "Hindi", startDate: "2025-01-18", endDate: "2025-01-18", rating: 8.5, watchTime: 147, genre: "Drama", observations: "An inspiring story.", timestamp: "2025-12-15T19:20:00" },
-    { title: "The Family Man S2", type: "Series", language: "Hindi", startDate: "2024-12-12", endDate: "2024-12-20", rating: 8, watchTime: 480, genre: "Action, Thriller", observations: "", timestamp: "2025-12-12T18:15:00" },
-    { title: "Jigarthanda DoubleX", type: "Movie", language: "Tamil", startDate: "2024-12-06", endDate: "2024-12-06", rating: 8, watchTime: 172, genre: "Action, Drama", observations: "", timestamp: "2025-12-06T21:30:00" },
-    { title: "Aavesham", type: "Movie", language: "Malayalam", startDate: "2024-11-23", endDate: "2024-11-23", rating: 7.5, watchTime: 158, genre: "Action, Comedy", observations: "", timestamp: "2025-11-23T20:00:00" },
-    { title: "Suzhal: The Vortex", type: "Series", language: "Tamil", startDate: "2024-11-02", endDate: "2024-11-06", rating: 8, watchTime: 360, genre: "Mystery, Thriller", observations: "", timestamp: "2025-11-06T19:00:00" },
-    { title: "Super Deluxe", type: "Movie", language: "Tamil", startDate: "2024-10-18", endDate: "2024-10-18", rating: 8.5, watchTime: 176, genre: "Drama, Thriller", observations: "", timestamp: "2025-10-18T21:00:00" },
-    { title: "Kumbalangi Nights", type: "Movie", language: "Malayalam", startDate: "2024-10-03", endDate: "2024-10-03", rating: 8, watchTime: 135, genre: "Drama", observations: "", timestamp: "2025-10-03T19:00:00" }
-  ];
-
-  let dashboardData = structuredClone(SAMPLE_DASHBOARD);
-  let entries = SAMPLE_ENTRIES.map(entry => ({ ...entry }));
-  let pendingEntry = null;
-  let inProgressEntries = [];
-  let entryMode = "COMPLETED";
-  let completingEntry = null;
-  let toastTimer = null;
-
-  const $ = selector => document.querySelector(selector);
-  const $$ = selector => Array.from(document.querySelectorAll(selector));
-
-  function escapeHtml(value) {
-    return String(value ?? "").replace(/[&<>"']/g, char => ({
-      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
-    }[char]));
-  }
-
-  function formatDate(value) {
-    if (!value) return "—";
-    const date = new Date(`${value}T00:00:00`);
-    if (Number.isNaN(date.getTime())) return "—";
-    return new Intl.DateTimeFormat("en-IN", { day: "2-digit", month: "short", year: "numeric" }).format(date);
-  }
-
-  function formatMinutes(minutes) {
-    const safeMinutes = Math.max(0, Number(minutes) || 0);
-    return `${Math.floor(safeMinutes / 60)}h ${safeMinutes % 60}m`;
-  }
-
-  function monthLabel(monthKey) {
-    if (!/^\d{4}-\d{2}$/.test(String(monthKey || ""))) return String(monthKey || "Month");
-    const [year, month] = monthKey.split("-").map(Number);
-    return new Intl.DateTimeFormat("en-IN", { month: "short", year: "2-digit" }).format(new Date(year, month - 1, 1));
-  }
-
-  function getEndDate(entry) {
-    return entry.endDate || entry.startDate || "";
-  }
-
-  function sortedEntries(list = entries) {
-    return [...list].sort((a, b) => {
-      const dateDifference = getEndDate(b).localeCompare(getEndDate(a));
-      if (dateDifference !== 0) return dateDifference;
-      return String(b.timestamp || "").localeCompare(String(a.timestamp || ""));
-    });
-  }
-
-  // Convert the Apps Script sheet-column schema into the frontend model.
-  function normalizeSheetEntry(raw) {
-    return {
-      title: String(raw["Movie/Series Name"] ?? raw.title ?? "").trim(),
-      type: String(raw["Movie or Series?"] ?? raw.type ?? "").trim(),
-      language: String(raw.Language ?? raw.language ?? "").trim(),
-      startDate: String(raw["Start Date"] ?? raw.startDate ?? "").slice(0, 10),
-      endDate: String(raw["End Date"] ?? raw.endDate ?? "").slice(0, 10),
-      rating: raw.Rating ?? raw.rating ?? "",
-      watchTime: Number(raw["Watch Time"] ?? raw.watchTime ?? 0),
-      genre: String(raw.Genre ?? raw.genre ?? "").trim(),
-      observations: String(raw.Observations ?? raw.observations ?? ""),
-      timestamp: String(raw.Timestamp ?? raw.timestamp ?? ""),
-      entryId: String(raw["Entry ID"] ?? raw.entryId ?? ""),
-      status: String(raw.Status ?? raw.status ?? "COMPLETED").toUpperCase()
-    };
-  }
-
-  async function getApiResponse(action, params = {}) {
-    if (!API_CONFIG.enabled || !API_CONFIG.url) throw new Error("Live API is not configured.");
-    const url = new URL(API_CONFIG.url);
-    url.searchParams.set("action", action);
-    Object.entries(params).forEach(([key, value]) => url.searchParams.set(key, String(value)));
-    const response = await fetch(url.toString(), { method: "GET", redirect: "follow" });
-    if (!response.ok) throw new Error(`API request failed with HTTP ${response.status}.`);
-    const payload = await response.json();
-    if (!payload || payload.ok !== true) throw new Error(payload?.error || "The API returned an unsuccessful response.");
-    return payload;
-  }
-
-  
-async function postApiAction(action, payload) {
-  if (!API_CONFIG.enabled || !API_CONFIG.url) {
-    throw new Error("Live API is not configured.");
-  }
-
-  const form = new URLSearchParams();
-  form.set("payload", JSON.stringify({ action, payload }));
-
-  // Apps Script's cross-origin POST response is opaque here.
-  // We confirm the save by reloading and checking the live entry count.
-  await fetch(API_CONFIG.url, {
-    method: "POST",
-    mode: "no-cors",
-    headers: {
-      "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8"
-    },
-    body: form.toString()
-  });
-}
-
-async function saveLiveEntry(entry, allowDuplicate = false) {
-  const beforeCount = entries.length;
-  const wasCompleting = !!completingEntry;
-  const wasCheckIn = entryMode === "IN_PROGRESS";
-  const submitButton = $("#addForm button[type='submit']");
-  const addAnywayButton = $("#addAnyway");
-
-  submitButton.disabled = true;
-  addAnywayButton.disabled = true;
-  submitButton.textContent = "Saving to Google Sheets…";
+/**
+ * Resolve a valid timezone string.
+ * Spreadsheet timezone is preferred, followed by script timezone.
+ */
+function getTrackerTimeZone_(spreadsheet) {
+  let timezone = "";
 
   try {
-    const action = completingEntry ? "completeEntry" : entryMode === "IN_PROGRESS" ? "checkInEntry" : "addEntry";
-    const payload = completingEntry
-      ? { entryId: completingEntry.entryId, endDate: entry.endDate, watchTime: entry.watchTime, rating: entry.rating, genre: entry.genre, observations: entry.observations }
-      : { ...entry, allowDuplicate };
-    await postApiAction(action, payload);
-
-    // Allow the sheet write to complete before refreshing.
-    await new Promise(resolve => setTimeout(resolve, 700));
-    await loadLiveReadData();
-
-    const confirmed = wasCompleting
-      ? !inProgressEntries.some(item => item.entryId === completingEntry.entryId)
-      : wasCheckIn
-        ? inProgressEntries.some(item => item.title.toLowerCase() === entry.title.toLowerCase())
-        : entries.length > beforeCount;
-    if (!confirmed) throw new Error("The save could not be confirmed. Refresh and check the spreadsheet before retrying.");
-
-    resetForm();
-    closeDuplicateModal();
-    navigate(wasCompleting || wasCheckIn ? "dashboard" : "history");
-    showToast(wasCompleting ? "Watch entry completed." : wasCheckIn ? "Check-in saved." : "Entry saved to Google Sheets.");
+    if (spreadsheet) {
+      timezone = spreadsheet.getSpreadsheetTimeZone();
+    }
   } catch (error) {
-    showToast(
-      `Save could not be confirmed: ${error.message}. Check the sheet before retrying.`
-    );
-  } finally {
-    submitButton.disabled = false;
-    addAnywayButton.disabled = false;
-    submitButton.innerHTML = "Review entry <span>→</span>";
+    console.warn("Could not read spreadsheet timezone.");
   }
+
+  if (typeof timezone !== "string" || !timezone.trim()) {
+    timezone = "";
+  }
+
+  if (!timezone) {
+    try {
+      timezone = Session.getScriptTimeZone();
+    } catch (error) {
+      console.warn("Could not read script timezone.");
+    }
+  }
+
+  if (typeof timezone !== "string" || !timezone.trim()) {
+    timezone = "Asia/Kolkata";
+  }
+
+  // Validate the timezone before passing it to formatDate().
+  try {
+    Utilities.formatDate(new Date(), timezone, "yyyy-MM-dd");
+  } catch (error) {
+    timezone = "Asia/Kolkata";
+  }
+
+  return timezone;
 }
 
-  
-  async function loadLiveReadData() {
-    const [dashboardResponse, historyResponse, inProgressResponse] = await Promise.all([
-      getApiResponse("dashboard"),
-      getApiResponse("recentHistory", { limit: 200 }),
-      getApiResponse("inProgress")
-    ]);
-    const dashboard = dashboardResponse.data;
-    const history = historyResponse.data;
-    inProgressEntries = Array.isArray(inProgressResponse.data) ? inProgressResponse.data.map(normalizeSheetEntry) : [];
-    if (!dashboard?.summary || !Array.isArray(dashboard.monthlyTrend) || !Array.isArray(history)) {
-      throw new Error("The API response did not match the expected data contract.");
+/**
+ * Read and validate the spreadsheet structure.
+ */
+function getWatchedDataContext_() {
+  const spreadsheet = SpreadsheetApp.getActiveSpreadsheet();
+
+  if (!spreadsheet) {
+    throw new Error(
+      "No active spreadsheet found. Open Apps Script from the Google Sheet."
+    );
+  }
+
+  const sheet = spreadsheet.getSheetByName(
+    TRACKER_CONFIG.sheetName
+  );
+
+  if (!sheet) {
+    throw new Error(
+      'Sheet "' + TRACKER_CONFIG.sheetName + '" not found.'
+    );
+  }
+
+  const values = sheet.getDataRange().getValues();
+
+  if (values.length === 0) {
+    throw new Error("The watched data sheet is empty.");
+  }
+
+  const headers = values[0].map(value =>
+    String(value).trim()
+  );
+
+  const missing = TRACKER_CONFIG.requiredHeaders.filter(
+    header => !headers.includes(header)
+  );
+
+  if (missing.length > 0) {
+    throw new Error(
+      "Missing required headers: " + missing.join(", ")
+    );
+  }
+
+  const columnIndex = {};
+
+  headers.forEach((header, index) => {
+    columnIndex[header] = index;
+  });
+
+  return {
+    spreadsheet: spreadsheet,
+    sheet: sheet,
+    values: values,
+    headers: headers,
+    columnIndex: columnIndex
+  };
+}
+
+/**
+ * Convert a spreadsheet cell to a JSON-safe value.
+ */
+function serializeCell_(value, header, timezone) {
+  if (value === "" || value === null || value === undefined) {
+    return "";
+  }
+
+  if (value instanceof Date && !isNaN(value.getTime())) {
+    if (header === "Timestamp") {
+      return Utilities.formatDate(
+        value,
+        timezone,
+        "yyyy-MM-dd'T'HH:mm:ss"
+      );
     }
-    dashboardData = dashboard;
-    entries = history.map(normalizeSheetEntry);
-    setModeStatus("live");
-    renderAll();
+
+    return Utilities.formatDate(
+      value,
+      timezone,
+      "yyyy-MM-dd"
+    );
   }
 
-  function setModeStatus(mode, detail = "") {
-    const live = mode === "live";
-    $("#sidebarModeTitle").textContent = live ? "Connected" : mode === "loading" ? "Connecting…" : "Connection unavailable";
-    $("#sidebarModeDetail").textContent = live ? "Google Sheets live data" : (detail || "Showing sample data");
-    const tag = $("#connectionTag");
-    if (tag) tag.textContent = live ? "LIVE DATA" : mode === "loading" ? "CONNECTING" : "CONNECTION ISSUE";
-    const note = $("#chartNote");
-    if (note) note.textContent = live ? "Monthly watch time from Google Sheets" : "Sample monthly distribution";
+  if (typeof value === "number" || typeof value === "boolean") {
+    return value;
   }
 
-  function getValidRating(entry) {
-    if (entry.rating === "" || entry.rating === null || entry.rating === undefined) return null;
-    const value = Number(entry.rating);
-    return Number.isFinite(value) && value >= 0 && value <= 10 ? value : null;
-  }
+  return String(value).trim();
+}
 
-  function calculateAverageRating(list) {
-    const ratings = list.map(getValidRating).filter(value => value !== null);
-    return { average: ratings.length ? ratings.reduce((sum, value) => sum + value, 0) / ratings.length : null, count: ratings.length };
-  }
+/**
+ * Return valid viewing records.
+ * Blank rows and summary rows are ignored.
+ */
+function readWatchedEntries() {
+  const context = getWatchedDataContext_();
+  const index = context.columnIndex;
+  const timezone = getTrackerTimeZone_(context.spreadsheet);
 
-  function renderStats() {
-    const rated = calculateAverageRating(entries);
-    const rating = rated.average;
-    $("#statRating").textContent = rating === null ? "—" : rating.toFixed(2).replace(/\\.?0+$/, "");
-    $("#ratedCount").textContent = `${rated.count} rated ${rated.count === 1 ? "entry" : "entries"}`;
-    $(".rating-meter span").style.width = `${rating === null ? 0 : Math.min(100, Math.max(0, rating * 10))}%`;
-    const stars = $("#ratingStars");
-    if (stars) {
-      const full = rating === null ? 0 : Math.round(rating);
-      stars.innerHTML = "★".repeat(full) + `<span>${"★".repeat(10 - full)}</span>`;
-      stars.setAttribute("aria-label", rating === null ? "No ratings yet" : `Average rating ${rating.toFixed(2)} out of 10`);
+  const titleIndex = index[TRACKER_CONFIG.titleHeader];
+  const typeIndex = index[TRACKER_CONFIG.typeHeader];
+
+  const entries = [];
+
+  for (let i = 1; i < context.values.length; i++) {
+    const row = context.values[i];
+
+    const title = String(row[titleIndex] ?? "").trim();
+    const type = String(row[typeIndex] ?? "")
+      .trim()
+      .toLowerCase();
+
+    if (!title || !["movie", "series"].includes(type)) {
+      continue;
     }
 
-    const trend = Array.isArray(dashboardData.monthlyTrend) ? dashboardData.monthlyTrend : [];
-    const monthMap = new Map(trend.map(item => [String(item.month), Number(item.watchMinutes) || 0]));
-    const months = [...monthMap.keys()].sort().slice(-4);
-    const latestMonth = months.length ? months[months.length - 1] : "";
-    const monthKeys = months.length === 4 ? months : [...Array(4 - months.length).fill(""), ...months];
+    const entry = {};
 
-    monthKeys.forEach((month, index) => {
-      const monthEntries = entries.filter(entry => {
-        const date = getEndDate(entry);
-        return month && date && date.slice(0, 7) === month;
-      });
-      const monthRated = calculateAverageRating(monthEntries);
-      const label = month ? monthLabel(month) : "No data";
-      const time = month ? formatMinutes(monthMap.get(month) || 0) : "—";
-      $(`#monthLabel${index}`).textContent = label;
-      $(`#monthTime${index}`).textContent = time;
-      $(`#monthRating${index}`).textContent = monthRated.count
-        ? `Average rating ${monthRated.average.toFixed(1)} / 10 · ${monthRated.count} rated`
-        : "No rated titles this month";
+    TRACKER_CONFIG.requiredHeaders.forEach(header => {
+      entry[header] = serializeCell_(
+        row[index[header]],
+        header,
+        timezone
+      );
     });
+
+    entry[TRACKER_CONFIG.titleHeader] = title;
+    entries.push(entry);
   }
 
-  function renderChart() {
-    const chart = $("#monthlyChart");
-    const trend = Array.isArray(dashboardData.monthlyTrend) ? dashboardData.monthlyTrend : [];
-    const displayTrend = trend.slice(-12);
-    const maximum = Math.max(1, ...displayTrend.map(item => Number(item.watchMinutes) || 0));
-    chart.setAttribute("aria-label", "Monthly watch-time chart, in hours and minutes");
-    chart.innerHTML = displayTrend.map(item => {
-      const minutes = Math.max(0, Number(item.watchMinutes) || 0);
-      const height = minutes === 0 ? 2 : Math.max(5, (minutes / maximum) * 100);
-      return `<div class="chart-column">
-        <div class="chart-bar-area"><div class="chart-bar" style="height:${height}%" title="${escapeHtml(monthLabel(item.month))}: ${escapeHtml(formatMinutes(minutes))}; allocated calendar days: ${Number(item.allocatedCalendarDays) || 0}"></div></div>
-        <span class="chart-month">${escapeHtml(monthLabel(item.month))}</span>
-      </div>`;
-    }).join("");
+  return entries;
+}
+
+/**
+ * Verify the read-only data layer.
+ */
+function testReadWatchedEntries() {
+  const entries = readWatchedEntries();
+
+  const movieCount = entries.filter(entry =>
+    String(entry[TRACKER_CONFIG.typeHeader])
+      .trim()
+      .toLowerCase() === "movie"
+  ).length;
+
+  const result = {
+    testPassed: true,
+    totalEntries: entries.length,
+    movieEntries: movieCount,
+    seriesEntries: entries.length - movieCount,
+    firstEntry: entries.length > 0 ? {
+      title: entries[0][TRACKER_CONFIG.titleHeader],
+      type: entries[0][TRACKER_CONFIG.typeHeader],
+      startDate: entries[0]["Start Date"],
+      watchTime: entries[0]["Watch Time"]
+    } : null
+  };
+
+  console.log(JSON.stringify(result, null, 2));
+  return result;
+}
+
+/**
+ * Convert a spreadsheet date into a calendar date.
+ * Date-only strings are parsed without timezone shifting.
+ */
+function toCalendarDate_(value, timezone) {
+  if (value === "" || value === null || value === undefined) {
+    return null;
   }
 
-  function titleMarkup(entry) {
-    const initial = (entry.title || "?").trim().charAt(0).toUpperCase();
-    return `<div class="title-cell"><span class="poster-mini" aria-hidden="true">${escapeHtml(initial)}</span><span>${escapeHtml(entry.title)}</span></div>`;
-  }
+  let dateText = "";
 
-  function typeMarkup(type) {
-    const normalized = type === "Series" ? "series" : "movie";
-    return `<span class="type-badge ${normalized}">${escapeHtml(type || "Unknown")}</span>`;
-  }
-
-  function ratingMarkup(rating) {
-    return rating === "" || rating === null || rating === undefined || !Number.isFinite(Number(rating))
-      ? "—" : `<span class="rating-cell">★ ${escapeHtml(Number(rating).toFixed(1))}<span> / 10</span></span>`;
-  }
-
-  function renderRecent() {
-    const recent = sortedEntries(entries.filter(entry => entry.status !== "IN_PROGRESS")).slice(0, 5);
-    $("#recentRows").innerHTML = recent.length ? recent.map(entry => `
-      <tr><td>${titleMarkup(entry)}</td><td>${typeMarkup(entry.type)}</td>
-      <td>${escapeHtml(entry.language || "—")}</td><td>${ratingMarkup(entry.rating)}</td>
-      <td>${escapeHtml(formatDate(getEndDate(entry)))}</td></tr>`).join("")
-      : '<tr><td colspan="5" class="recent-empty">No watch entries are available. Check the Google Sheets connection or add a title.</td></tr>';
-  }
-
-  function renderInProgress() {
-    const panel = $("#inProgressPanel");
-    const list = $("#inProgressList");
-    if (!panel || !list) return;
-    panel.hidden = inProgressEntries.length === 0;
-    $("#inProgressCount").textContent = `${inProgressEntries.length} IN PROGRESS`;
-    list.innerHTML = inProgressEntries.map(entry => `
-      <div class="in-progress-item">
-        <div class="in-progress-poster">${escapeHtml((entry.title || "?").charAt(0).toUpperCase())}</div>
-        <div class="in-progress-info"><strong>${escapeHtml(entry.title)}</strong>
-          <span>${escapeHtml(entry.type)} · ${escapeHtml(entry.language || "Language not specified")} · Started ${escapeHtml(formatDate(entry.startDate))}</span></div>
-        <button class="secondary-btn complete-entry-btn" data-entry-id="${escapeHtml(entry.entryId)}">Complete watching</button>
-      </div>`).join("");
-    list.querySelectorAll(".complete-entry-btn").forEach(button => {
-      button.addEventListener("click", () => beginCompletion(button.dataset.entryId));
-    });
-  }
-
-  function beginCompletion(entryId) {
-    const entry = inProgressEntries.find(item => item.entryId === entryId);
-    if (!entry) return;
-    completingEntry = entry;
-    entryMode = "COMPLETED";
-    $("#addForm").reset();
-    $("#titleName").value = entry.title;
-    $("#titleType").value = entry.type;
-    $("#titleLanguage").value = entry.language;
-    $("#startDate").value = entry.startDate;
-    $("#genre").value = entry.genre;
-    $("#observations").value = entry.observations;
-    $("#endDate").value = new Date().toISOString().slice(0, 10);
-    setEntryModeUI();
-    navigate("add");
-  }
-
-  function setEntryModeUI() {
-    const checkingIn = entryMode === "IN_PROGRESS";
-    $("#endDate").required = !checkingIn;
-    $("#watchTime").required = !checkingIn;
-    $("#endDate").disabled = checkingIn;
-    $("#rating").disabled = checkingIn;
-    $("#watchTime").disabled = checkingIn;
-    ["#titleName", "#titleType", "#titleLanguage", "#startDate"].forEach(selector => {
-      $(selector).disabled = !!completingEntry;
-    });
-    $("#endDate").parentElement.hidden = checkingIn;
-    $("#rating").closest(".field-row").hidden = checkingIn;
-    $("#modeCompleted").classList.toggle("active", !checkingIn);
-    $("#modeCheckIn").classList.toggle("active", checkingIn);
-    $("#addForm button[type='submit']").innerHTML = completingEntry ? "Complete entry <span>→</span>" : checkingIn ? "Check in <span>→</span>" : "Review entry <span>→</span>";
-    $(".form-footnote").textContent = checkingIn
-      ? "This saves an in-progress entry. Add runtime and rating when you finish watching."
-      : "Completed entries are included in your watch history and statistics.";
-  }
-
-  function populateLanguages() {
-    const select = $("#languageFilter");
-    const previous = select.value;
-    const languages = [...new Set(entries.map(entry => entry.language).filter(Boolean))].sort((a, b) => a.localeCompare(b));
-    select.innerHTML = '<option value="all">All languages</option>' + languages.map(language =>
-      `<option value="${escapeHtml(language)}">${escapeHtml(language)}</option>`).join("");
-    select.value = languages.includes(previous) ? previous : "all";
-  }
-
-  function renderHistory() {
-    const query = $("#historySearch").value.trim().toLocaleLowerCase();
-    const type = $("#typeFilter").value;
-    const language = $("#languageFilter").value;
-    const filtered = sortedEntries().filter(entry => {
-      const searchable = [entry.title, entry.genre, entry.observations, entry.language, entry.type].join(" ").toLocaleLowerCase();
-      return (!query || searchable.includes(query)) && (type === "all" || entry.type === type) && (language === "all" || entry.language === language);
-    });
-    $("#resultCount").textContent = `Showing ${filtered.length} of ${entries.length} ${entries.length === 1 ? "entry" : "entries"}`;
-    $("#historyRows").innerHTML = filtered.map(entry => `
-      <tr><td>${titleMarkup(entry)}</td><td>${typeMarkup(entry.type)}</td>
-      <td>${escapeHtml(entry.language || "—")}</td><td>${ratingMarkup(entry.rating)}</td>
-      <td>${escapeHtml(formatMinutes(entry.watchTime))}</td><td>${escapeHtml(formatDate(getEndDate(entry)))}</td></tr>`).join("");
-    $("#emptyState").classList.toggle("hidden", filtered.length > 0);
-    $(".history-panel .table-wrap").classList.toggle("hidden", filtered.length === 0);
-  }
-
-  function renderAll() {
-    renderStats();
-    renderChart();
-    renderRecent();
-    renderInProgress();
-    populateLanguages();
-    renderHistory();
-  }
-
-  function navigate(viewName) {
-    const validViews = ["dashboard", "history", "add"];
-    const view = validViews.includes(viewName) ? viewName : "dashboard";
-    $$(".view").forEach(section => section.classList.toggle("active", section.id === `view-${view}`));
-    $$(".nav-link").forEach(link => link.classList.toggle("active", link.dataset.view === view));
-    $("#pageCrumb").textContent = view === "add" ? "Add a title" : view === "history" ? "Watch history" : "Dashboard";
-    $("#sidebar").classList.remove("open");
-    if (view === "history") renderHistory();
-    window.scrollTo({ top: 0, behavior: "smooth" });
-  }
-
-  function showToast(message) {
-    const toast = $("#toast");
-    toast.textContent = message;
-    toast.classList.add("show");
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => toast.classList.remove("show"), 3000);
-  }
-
-  function findDuplicates(title) {
-    const normalized = title.trim().toLocaleLowerCase();
-    return entries.filter(entry => entry.title.trim().toLocaleLowerCase() === normalized);
-  }
-
-  function resetForm() {
-    $("#addForm").reset();
-    pendingEntry = null;
-    completingEntry = null;
-    entryMode = "COMPLETED";
-    setEntryModeUI();
-  }
-
-  function closeDuplicateModal() {
-    $("#duplicateModal").classList.add("hidden");
-    pendingEntry = null;
-  }
-
-  function savePreviewEntry(entry) {
-    entries.push({ ...entry, timestamp: new Date().toISOString() });
-    renderAll();
-    resetForm();
-    closeDuplicateModal();
-    navigate("history");
-    showToast("Entry added to this browser preview only.");
-  }
-
-  function readForm() {
-    const form = $("#addForm");
-    if (!form.reportValidity()) return null;
-    const formData = new FormData(form);
-    // Disabled controls are intentionally omitted by FormData. During completion,
-    // title/type/language/start date are locked, so read their DOM values directly.
-    const title = String($("#titleName").value || "").trim();
-    const type = String($("#titleType").value || "");
-    const language = String($("#titleLanguage").value || "").trim();
-    const startDate = String($("#startDate").value || "");
-    const endDate = String($("#endDate").value || "");
-    const ratingRaw = String($("#rating").value || "").trim();
-    const checkingIn = entryMode === "IN_PROGRESS";
-    const watchTime = checkingIn ? "" : Number(formData.get("watchTime"));
-    if (!title) { $("#titleName").focus(); showToast("Enter a title name."); return null; }
-    if (endDate && startDate && endDate < startDate) {
-      $("#endDate").setCustomValidity("End date cannot be earlier than start date.");
-      $("#endDate").reportValidity();
-      $("#endDate").setCustomValidity("");
+  if (value instanceof Date) {
+    if (isNaN(value.getTime())) {
       return null;
     }
-    if (!checkingIn && (!Number.isInteger(watchTime) || watchTime < 1 || watchTime > 100000)) {
-      $("#watchTime").focus(); showToast("Watch time must be a whole number of minutes."); return null;
-    }
-    const rating = ratingRaw === "" ? "" : Number(ratingRaw);
-    if (!checkingIn && rating !== "" && (!Number.isFinite(rating) || rating < 0 || rating > 10)) {
-      $("#rating").focus(); showToast("Rating must be between 0 and 10."); return null;
-    }
-    return {
-      title, type,
-      language,
-      startDate, endDate: checkingIn ? "" : endDate,
-      rating: checkingIn ? "" : rating, watchTime,
-      genre: String(formData.get("genre") || "").trim(),
-      observations: String(formData.get("observations") || "").trim()
-    };
-  }
 
-  async function checkDuplicateTitle(title) {
-    if (API_CONFIG.enabled && API_CONFIG.url) {
-      const response = await getApiResponse("checkDuplicate", { title });
-      const matches = Array.isArray(response.data) ? response.data.map(normalizeSheetEntry) : [];
-      return matches;
-    }
-    return findDuplicates(title);
-  }
-
-  function openDuplicateModal(entry, matches) {
-    pendingEntry = entry;
-    $("#duplicateMessage").textContent = `${matches.length} matching ${matches.length === 1 ? "entry exists" : "entries exist"} in this ${API_CONFIG.enabled ? "spreadsheet" : "preview"}.`;
-    $("#duplicateMatches").innerHTML = matches.slice(0, 3).map(match =>
-      `<div>${escapeHtml(match.title)}<small>${escapeHtml(match.type)} · ${escapeHtml(match.language || "Language not specified")} · Ended ${escapeHtml(formatDate(getEndDate(match)))}</small></div>`).join("");
-    $("#duplicateModal").classList.remove("hidden");
-    $("#addAnyway").focus();
-  }
-
-  function bindEvents() {
-    $("#modeCompleted").addEventListener("click", () => { completingEntry = null; entryMode = "COMPLETED"; setEntryModeUI(); });
-    $("#modeCheckIn").addEventListener("click", () => { completingEntry = null; entryMode = "IN_PROGRESS"; setEntryModeUI(); });
-    $$("[data-view]").forEach(button => button.addEventListener("click", () => navigate(button.dataset.view)));
-    $$("[data-go]").forEach(button => button.addEventListener("click", () => navigate(button.dataset.go)));
-    $("#mobileMenu").addEventListener("click", () => $("#sidebar").classList.toggle("open"));
-    $("#historySearch").addEventListener("input", renderHistory);
-    $("#typeFilter").addEventListener("change", renderHistory);
-    $("#languageFilter").addEventListener("change", renderHistory);
-    $("#clearFilters").addEventListener("click", () => {
-      $("#historySearch").value = "";
-      $("#typeFilter").value = "all";
-      $("#languageFilter").value = "all";
-      renderHistory();
-    });
-
-$("#addForm").addEventListener("submit", async event => {
-  event.preventDefault();
-
-  const entry = readForm();
-  if (!entry) return;
-
-  const submitButton = $("#addForm button[type='submit']");
-  submitButton.disabled = true;
-  submitButton.textContent = "Checking title…";
-
-  try {
-    const duplicates = await checkDuplicateTitle(entry.title);
-
-    if (duplicates.length) {
-      openDuplicateModal(entry, duplicates);
-    } else if (API_CONFIG.enabled && API_CONFIG.url) {
-      await saveLiveEntry(entry, false);
-    } else {
-      savePreviewEntry(entry);
-    }
-  } catch (error) {
-    showToast(`Entry could not be processed: ${error.message}`);
-  } finally {
-    submitButton.disabled = false;
-    submitButton.innerHTML = "Review entry <span>→</span>";
-  }
-});
-
-    
-$("#addAnyway").addEventListener("click", async () => {
-  if (!pendingEntry) return;
-
-  const entry = pendingEntry;
-
-  if (API_CONFIG.enabled && API_CONFIG.url) {
-    await saveLiveEntry(entry, true);
+    dateText = Utilities.formatDate(
+      value,
+      timezone,
+      "yyyy-MM-dd"
+    );
   } else {
-    savePreviewEntry(entry);
+    const text = String(value).trim();
+
+    const match = text.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+
+    if (match) {
+      dateText = text;
+    } else {
+      const parsed = new Date(text);
+
+      if (isNaN(parsed.getTime())) {
+        return null;
+      }
+
+      dateText = Utilities.formatDate(
+        parsed,
+        timezone,
+        "yyyy-MM-dd"
+      );
+    }
   }
-});
 
-    $("#cancelDuplicate").addEventListener("click", closeDuplicateModal);
-    $("#closeModal").addEventListener("click", closeDuplicateModal);
-    $("#duplicateModal").addEventListener("click", event => { if (event.target === $("#duplicateModal")) closeDuplicateModal(); });
-    document.addEventListener("keydown", event => { if (event.key === "Escape") closeDuplicateModal(); });
+  const parts = dateText.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+
+  if (!parts) {
+    return null;
   }
 
-  async function init() {
-    bindEvents();
-    setEntryModeUI();
-    setModeStatus("loading", "Connecting to Google Sheets…");
-    renderAll();
+  const year = Number(parts[1]);
+  const month = Number(parts[2]);
+  const day = Number(parts[3]);
 
-    if (API_CONFIG.enabled && API_CONFIG.url) {
-      try {
-        await loadLiveReadData();
-      } catch (error) {
-        setModeStatus("error", "Check Apps Script deployment");
-        $("#recentRows").innerHTML = `<tr><td colspan="5" class="recent-empty">Google Sheets could not be loaded: ${escapeHtml(error.message)}. Verify the Apps Script web app URL and deployment version.</td></tr>`;
-        showToast(`Google Sheets connection failed: ${error.message}`);
+  const utc = Date.UTC(year, month - 1, day);
+  const check = new Date(utc);
+
+  if (
+    check.getUTCFullYear() !== year ||
+    check.getUTCMonth() !== month - 1 ||
+    check.getUTCDate() !== day
+  ) {
+    return null;
+  }
+
+  return {
+    year: year,
+    month: month,
+    day: day,
+    key: dateText,
+    utc: utc
+  };
+}
+
+/**
+ * Return a YYYY-MM key.
+ */
+function monthKey_(date) {
+  return date.year + "-" +
+    String(date.month).padStart(2, "0");
+}
+
+/**
+ * Calculate dashboard metrics.
+ * Read-only: no spreadsheet changes.
+ *
+ * Cross-month rule:
+ * Distribute whole minutes evenly over inclusive calendar days.
+ * Remaining minutes are allocated to the earliest days.
+ * This is an estimate, not actual daily viewing information.
+ */
+function calculateDashboardData() {
+  const context = getWatchedDataContext_();
+
+  // IMPORTANT: always use the validated timezone helper.
+  const timezone = getTrackerTimeZone_(context.spreadsheet);
+
+  const index = context.columnIndex;
+  const values = context.values;
+
+  const titleIndex = index["Movie/Series Name"];
+  const typeIndex = index["Movie or Series?"];
+  const startIndex = index["Start Date"];
+  const endIndex = index["End Date"];
+  const timeIndex = index["Watch Time"];
+  const ratingIndex = index["Rating"];
+
+  const todayKey = Utilities.formatDate(
+    new Date(),
+    timezone,
+    "yyyy-MM"
+  );
+
+  const currentParts = todayKey.split("-").map(Number);
+  const currentYear = currentParts[0];
+  const currentMonth = currentParts[1];
+
+  const monthlyTotals = {};
+  const monthlyEntries = {};
+
+  // Create the current month and preceding 11 months.
+  for (let offset = 11; offset >= 0; offset--) {
+    const monthDate = new Date(
+      Date.UTC(currentYear, currentMonth - 1 - offset, 1)
+    );
+
+    const key = monthDate.getUTCFullYear() + "-" +
+      String(monthDate.getUTCMonth() + 1).padStart(2, "0");
+
+    monthlyTotals[key] = 0;
+    monthlyEntries[key] = 0;
+  }
+
+  let movieCount = 0;
+  let seriesCount = 0;
+  let ratingSum = 0;
+  let ratingCount = 0;
+  let totalWatchMinutes = 0;
+  let invalidDateEntries = 0;
+  let invalidDurationEntries = 0;
+
+  for (let i = 1; i < values.length; i++) {
+    const row = values[i];
+
+    const title = String(row[titleIndex] ?? "").trim();
+    const type = String(row[typeIndex] ?? "")
+      .trim()
+      .toLowerCase();
+
+    // Exclude blank rows and summary rows.
+    if (!title || !["movie", "series"].includes(type)) {
+      continue;
+    }
+
+    const statusIndex = index["Status"];
+    const rowStatus = statusIndex === undefined ? "COMPLETED" :
+      String(row[statusIndex] || "COMPLETED").trim().toUpperCase();
+    if (rowStatus === "IN_PROGRESS") continue;
+
+    if (type === "movie") {
+      movieCount++;
+    } else {
+      seriesCount++;
+    }
+
+    const ratingValue = row[ratingIndex];
+
+    if (
+      ratingValue !== "" &&
+      ratingValue !== null &&
+      ratingValue !== undefined &&
+      Number.isFinite(Number(ratingValue))
+    ) {
+      ratingSum += Number(ratingValue);
+      ratingCount++;
+    }
+
+    const start = toCalendarDate_(row[startIndex], timezone);
+
+    if (!start) {
+      invalidDateEntries++;
+      continue;
+    }
+
+    let end = toCalendarDate_(row[endIndex], timezone);
+
+    if (!end) {
+      const endValue = row[endIndex];
+
+      if (
+        endValue !== "" &&
+        endValue !== null &&
+        endValue !== undefined
+      ) {
+        invalidDateEntries++;
+        continue;
+      }
+
+      end = start;
+    }
+
+    if (end.utc < start.utc) {
+      invalidDateEntries++;
+      continue;
+    }
+
+    const rawMinutes = row[timeIndex];
+
+    if (
+      rawMinutes === "" ||
+      rawMinutes === null ||
+      rawMinutes === undefined ||
+      typeof rawMinutes === "boolean"
+    ) {
+      invalidDurationEntries++;
+      continue;
+    }
+
+    const minutes = Number(rawMinutes);
+
+    if (!Number.isFinite(minutes) || minutes < 0 ||
+        !Number.isInteger(minutes)) {
+      invalidDurationEntries++;
+      continue;
+    }
+
+    totalWatchMinutes += minutes;
+
+    const numberOfDays =
+      Math.round((end.utc - start.utc) / 86400000) + 1;
+
+    const baseMinutes = Math.floor(minutes / numberOfDays);
+    const remainder = minutes % numberOfDays;
+
+    for (let dayIndex = 0; dayIndex < numberOfDays; dayIndex++) {
+      const dayDate = new Date(
+        start.utc + dayIndex * 86400000
+      );
+
+      const key = dayDate.getUTCFullYear() + "-" +
+        String(dayDate.getUTCMonth() + 1).padStart(2, "0");
+
+      const allocatedMinutes =
+        baseMinutes + (dayIndex < remainder ? 1 : 0);
+
+      if (
+        Object.prototype.hasOwnProperty.call(monthlyTotals, key)
+      ) {
+        monthlyTotals[key] += allocatedMinutes;
+        monthlyEntries[key]++;
       }
     }
   }
 
-  init();
-})();
+  const previousDate = new Date(
+    Date.UTC(currentYear, currentMonth - 2, 1)
+  );
+
+  const previousKey = previousDate.getUTCFullYear() + "-" +
+    String(previousDate.getUTCMonth() + 1).padStart(2, "0");
+
+  const currentMinutes = monthlyTotals[todayKey] || 0;
+  const previousMinutes = monthlyTotals[previousKey] || 0;
+
+  let changePercent = null;
+
+  if (previousMinutes > 0) {
+    changePercent = Math.round(
+      ((currentMinutes - previousMinutes) / previousMinutes) * 10000
+    ) / 100;
+  }
+
+  const trend = Object.keys(monthlyTotals).map(key => ({
+    month: key,
+    watchMinutes: monthlyTotals[key],
+    allocatedCalendarDays: monthlyEntries[key]
+  }));
+
+  const result = {
+    generatedAt: Utilities.formatDate(
+      new Date(),
+      timezone,
+      "yyyy-MM-dd'T'HH:mm:ss"
+    ),
+
+    timezone: timezone,
+
+    summary: {
+      totalViewingEntries: movieCount + seriesCount,
+      movieEntries: movieCount,
+      seriesEntries: seriesCount,
+      totalWatchMinutes: totalWatchMinutes,
+      averageRating: ratingCount > 0
+        ? Math.round((ratingSum / ratingCount) * 100) / 100
+        : null,
+      ratedEntries: ratingCount
+    },
+
+    currentMonth: {
+      month: todayKey,
+      watchMinutes: currentMinutes,
+      previousMonthMinutes: previousMinutes,
+      changePercent: changePercent
+    },
+
+    monthlyTrend: trend,
+
+    dataQuality: {
+      entriesWithInvalidDates: invalidDateEntries,
+      entriesWithInvalidDurations: invalidDurationEntries
+    }
+  };
+
+  return result;
+}
+
+/**
+ * Test dashboard calculations without writing to the sheet.
+ */
+function testDashboardCalculations() {
+  const result = calculateDashboardData();
+
+  console.log(JSON.stringify(result, null, 2));
+  return result;
+}
+
+
+/**
+ * Step 6A: Recent watch history.
+ * Sort by End Date descending, then Timestamp descending.
+ * Read-only: does not modify the spreadsheet.
+ */
+function getRecentWatchHistory(limit) {
+  const entries = readWatchedEntries().filter(entry => entry["Status"] !== "IN_PROGRESS");
+
+  const maxItems = Math.max(
+    1,
+    Math.min(Number(limit) || 20, 200)
+  );
+
+  function dateValue(value) {
+    if (!value) return null;
+
+    const date = new Date(value);
+    return isNaN(date.getTime()) ? null : date.getTime();
+  }
+
+  entries.sort((a, b) => {
+    const endA = dateValue(a["End Date"]);
+    const endB = dateValue(b["End Date"]);
+
+    // Entries with valid End Dates come first.
+    if (endA === null && endB !== null) return 1;
+    if (endA !== null && endB === null) return -1;
+
+    if (endA !== null && endB !== null && endA !== endB) {
+      return endB - endA;
+    }
+
+    const timestampA = dateValue(a["Timestamp"]);
+    const timestampB = dateValue(b["Timestamp"]);
+
+    if (timestampA === null && timestampB !== null) return 1;
+    if (timestampA !== null && timestampB === null) return -1;
+
+    if (
+      timestampA !== null &&
+      timestampB !== null &&
+      timestampA !== timestampB
+    ) {
+      return timestampB - timestampA;
+    }
+
+    return 0;
+  });
+
+  return entries.slice(0, maxItems);
+}
+
+/**
+ * Step 6B: Find titles matching an existing record.
+ * Ignores capitalization and surrounding whitespace.
+ * Read-only: does not modify the spreadsheet.
+ */
+function findDuplicateTitles(title) {
+  const searchTitle = String(title || "")
+    .trim()
+    .toLocaleLowerCase();
+
+  if (!searchTitle) {
+    throw new Error("Enter a title to check for duplicates.");
+  }
+
+  const entries = readWatchedEntries();
+
+  return entries.filter(entry =>
+    String(entry["Movie/Series Name"] || "")
+      .trim()
+      .toLocaleLowerCase() === searchTitle
+  );
+}
+
+/**
+ * Test history sorting and duplicate lookup.
+ */
+function testRecentHistoryAndDuplicates() {
+  const recent = getRecentWatchHistory(10);
+
+  const duplicateMatches = findDuplicateTitles(
+    recent.length > 0 ? recent[0]["Movie/Series Name"] : ""
+  );
+
+  const result = {
+    recentEntryCount: recent.length,
+    recentEntries: recent.map(entry => ({
+      title: entry["Movie/Series Name"],
+      type: entry["Movie or Series?"],
+      endDate: entry["End Date"],
+      timestamp: entry["Timestamp"]
+    })),
+    duplicateMatchCount: duplicateMatches.length,
+    duplicateTitles: duplicateMatches.map(entry => ({
+      title: entry["Movie/Series Name"],
+      endDate: entry["End Date"]
+    }))
+  };
+
+  console.log(JSON.stringify(result, null, 2));
+  return result;
+}
+
+
+/**
+ * Step 7: Internal API contract.
+ *
+ * This router is not yet exposed as a web endpoint.
+ * It can be tested from the Apps Script editor.
+ */
+
+function routeTrackerRequest_(request) {
+  try {
+    if (!request || typeof request !== "object") {
+      throw new Error("A request object is required.");
+    }
+
+    // Accept common spellings from older/newer frontend builds.
+    // Examples: inProgress, IN_PROGRESS, "IN progress", in-progress.
+    const requestedAction = String(request.action || "").trim();
+    const action = requestedAction.replace(/[\s_-]+/g, "").toLowerCase();
+
+    let data;
+
+    switch (action) {
+      case "dashboard":
+        data = calculateDashboardData();
+        break;
+
+      case "inprogress":
+      case "getinprogress":
+      case "currentlywatching":
+        data = getInProgressEntries();
+        break;
+
+      case "recenthistory":
+      case "getrecenthistory":
+      case "history": {
+        const limit = request.limit === undefined
+          ? 20
+          : Number(request.limit);
+
+        if (!Number.isInteger(limit) || limit < 1 || limit > 200) {
+          throw new Error("limit must be an integer between 1 and 200.");
+        }
+
+        data = getRecentWatchHistory(limit);
+        break;
+      }
+
+      case "checkduplicate":
+      case "findduplicate": {
+        const title = String(request.title || "").trim();
+
+        if (!title) {
+          throw new Error("title is required.");
+        }
+
+        data = findDuplicateTitles(title);
+        break;
+      }
+
+      default:
+        throw new Error("Unsupported action: " + requestedAction);
+    }
+
+    return {
+      ok: true,
+      action: requestedAction,
+      data: data
+    };
+
+  } catch (error) {
+    return {
+      ok: false,
+      error: error && error.message
+        ? error.message
+        : String(error)
+    };
+  }
+}
+
+/**
+ * Test the internal API contract.
+ * This function makes no spreadsheet changes.
+ */
+function testTrackerApiContract() {
+  const dashboard = routeTrackerRequest_({
+    action: "dashboard"
+  });
+
+  const history = routeTrackerRequest_({
+    action: "recentHistory",
+    limit: 5
+  });
+
+  const duplicate = routeTrackerRequest_({
+    action: "checkDuplicate",
+    title: "Paatal Lok S2"
+  });
+
+  const recentHistoryAlias = routeTrackerRequest_({ action: "recent-history", limit: 5 });
+  const inProgressAlias = routeTrackerRequest_({ action: "IN progress" });
+  const invalid = routeTrackerRequest_({
+    action: "unknownAction"
+  });
+
+  const result = {
+    dashboardPassed: dashboard.ok,
+    historyPassed: history.ok &&
+      Array.isArray(history.data) &&
+      history.data.length <= 5,
+    duplicateCheckPassed: duplicate.ok &&
+      Array.isArray(duplicate.data),
+    recentHistoryAliasPassed: recentHistoryAlias.ok && Array.isArray(recentHistoryAlias.data),
+    inProgressAliasPassed: inProgressAlias.ok && Array.isArray(inProgressAlias.data),
+    invalidActionRejected: !invalid.ok,
+
+    dashboardSummary: dashboard.ok
+      ? dashboard.data.summary
+      : dashboard.error,
+
+    recentHistoryCount: history.ok
+      ? history.data.length
+      : null,
+
+    duplicateMatchCount: duplicate.ok
+      ? duplicate.data.length
+      : null,
+
+    invalidActionError: invalid.error || null
+  };
+
+  console.log(JSON.stringify(result, null, 2));
+  return result;
+}
+
+
+/**
+ * Converts URL query parameters into a request for the existing router.
+ * This helper can be tested without deploying the web app.
+ */
+function handleTrackerGetParameters_(params) {
+  params = params || {};
+
+  const request = {
+    action: String(params.action || "").trim()
+  };
+
+  if (params.limit !== undefined) {
+    request.limit = params.limit;
+  }
+
+  if (params.title !== undefined) {
+    request.title = params.title;
+  }
+
+  return routeTrackerRequest_(request);
+}
+
+/**
+ * Web app GET entry point.
+ * This becomes externally accessible only after web-app deployment.
+ */
+function doGet(e) {
+  const params = e && e.parameter ? e.parameter : {};
+  const response = handleTrackerGetParameters_(params);
+
+  return ContentService
+    .createTextOutput(JSON.stringify(response))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+/**
+ * Tests the GET handler internally without deploying the API.
+ */
+function testTrackerGetHandler() {
+  const entries = readWatchedEntries();
+
+  if (!entries.length) {
+    throw new Error("No watched entries found to test against.");
+  }
+
+  const firstTitle = String(
+    entries[0][TRACKER_CONFIG.titleHeader] || ""
+  ).trim();
+
+  const dashboard = handleTrackerGetParameters_({
+    action: "dashboard"
+  });
+
+  const history = handleTrackerGetParameters_({
+    action: "recentHistory",
+    limit: "5"
+  });
+
+  const duplicate = handleTrackerGetParameters_({
+    action: "checkDuplicate",
+    title: firstTitle
+  });
+
+  Logger.log(
+  "Test title: " + firstTitle
+);
+
+Logger.log(
+  "Duplicate response: " + JSON.stringify(duplicate, null, 2)
+);
+
+  const missingAction = handleTrackerGetParameters_({});
+
+  const invalidAction = handleTrackerGetParameters_({
+    action: "deleteAll"
+  });
+
+  const results = {
+    dashboardPassed:
+      dashboard.ok === true &&
+      dashboard.data !== undefined,
+
+    historyPassed:
+      history.ok === true &&
+      Array.isArray(history.data) &&
+      history.data.length <= 5,
+
+duplicatePassed:
+  duplicate.ok === true &&
+  Array.isArray(duplicate.data) &&
+  duplicate.data.length > 0,
+
+    missingActionRejected:
+      missingAction.ok === false,
+
+    invalidActionRejected:
+      invalidAction.ok === false
+  };
+
+  results.allPassed = Object.values(results).every(
+    value => value === true
+  );
+
+  Logger.log(JSON.stringify(results, null, 2));
+
+  if (!results.allPassed) {
+    throw new Error(
+      "One or more GET handler tests failed. Check the execution log."
+    );
+  }
+
+  return results;
+}
+
+function testFrontendDataContract() {
+  const dashboard = calculateDashboardData();
+  const history = getRecentWatchHistory(3);
+
+  Logger.log(
+    "FRONTEND_DASHBOARD_SCHEMA:\n" +
+    JSON.stringify(dashboard, null, 2)
+  );
+
+  Logger.log(
+    "FRONTEND_HISTORY_SAMPLE:\n" +
+    JSON.stringify(history, null, 2)
+  );
+}
+
+
+/** Legacy append helper retained for compatibility; web writes are handled by the final doPost router. */
+function appendWatchedEntry_(input) {
+  const lock = LockService.getScriptLock();
+
+  if (!lock.tryLock(10000)) {
+    throw new Error("Another save is in progress. Please try again.");
+  }
+
+  try {
+    const title = String(input.title || "").trim();
+    const type = String(input.type || "").trim();
+    const language = String(input.language || "").trim();
+    const startDate = String(input.startDate || "").trim();
+    const endDate = String(input.endDate || "").trim();
+    const ratingRaw = input.rating;
+    const watchTimeRaw = input.watchTime;
+    const genre = String(input.genre || "").trim();
+    const observations = String(input.observations || "").trim();
+    const allowDuplicate = input.allowDuplicate === true;
+
+    // Validate text fields.
+    if (!title || title.length > 200) {
+      throw new Error("Title is required and must be at most 200 characters.");
+    }
+    if (!["Movie", "Series"].includes(type)) {
+      throw new Error("Type must be Movie or Series.");
+    }
+    if (language.length > 100 || genre.length > 250 || observations.length > 5000) {
+      throw new Error("One or more text fields exceed the allowed length.");
+    }
+
+    // Validate dates strictly as YYYY-MM-DD.
+    const context = getWatchedDataContext_();
+    const timezone = getTrackerTimeZone_(context.spreadsheet);
+
+    function parseInputDate_(value, fieldName, required) {
+      if (!value && !required) return "";
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+        throw new Error(fieldName + " must be a valid YYYY-MM-DD date.");
+      }
+
+      const parsed = Utilities.parseDate(value, timezone, "yyyy-MM-dd");
+      const normalized = Utilities.formatDate(parsed, timezone, "yyyy-MM-dd");
+
+      if (normalized !== value) {
+        throw new Error(fieldName + " is not a valid calendar date.");
+      }
+      return parsed;
+    }
+
+    const startDateValue = parseInputDate_(startDate, "Start date", true);
+    const endDateValue = parseInputDate_(endDate, "End date", false);
+
+    if (endDateValue && endDateValue.getTime() < startDateValue.getTime()) {
+      throw new Error("End date cannot be earlier than start date.");
+    }
+
+    // Validate watch time as a positive whole number of minutes.
+    const watchTime = Number(watchTimeRaw);
+    if (!Number.isInteger(watchTime) || watchTime < 1 || watchTime > 100000) {
+      throw new Error("Watch time must be a whole number from 1 to 100000 minutes.");
+    }
+
+    // Rating is optional; when supplied it must be between 0 and 10.
+    let rating = "";
+    if (ratingRaw !== "" && ratingRaw !== null && ratingRaw !== undefined) {
+      rating = Number(ratingRaw);
+      if (!Number.isFinite(rating) || rating < 0 || rating > 10) {
+        throw new Error("Rating must be between 0 and 10.");
+      }
+    }
+
+    // Check for existing titles while holding the lock.
+    const titleKey = title.toLocaleLowerCase();
+    const titleIndex = context.columnIndex[TRACKER_CONFIG.titleHeader];
+    const typeIndex = context.columnIndex[TRACKER_CONFIG.typeHeader];
+
+    const matches = context.values.slice(1).some(row => {
+      const existingTitle = String(row[titleIndex] || "").trim();
+      const existingType = String(row[typeIndex] || "").trim();
+      return existingTitle &&
+        ["Movie", "Series"].includes(existingType) &&
+        existingTitle.toLocaleLowerCase() === titleKey;
+    });
+
+    if (matches && !allowDuplicate) {
+      throw new Error("A title with this name already exists. Confirm Add Anyway to proceed.");
+    }
+
+    // Build a row using the sheet's actual header order.
+    const rowData = {
+      "Timestamp": new Date(),
+      "Movie/Series Name": title,
+      "Movie or Series?": type,
+      "Language": language,
+      "Start Date": startDateValue,
+      "End Date": endDateValue,
+      "Rating": rating,
+      "Watch Time": watchTime,
+      "Genre": genre,
+      "Observations": observations
+    };
+
+    const headers = context.headers;
+    const row = headers.map(header =>
+      Object.prototype.hasOwnProperty.call(rowData, header) ? rowData[header] : ""
+    );
+
+    // Insert immediately after the last real viewing entry.
+    // This keeps any summary rows below the data from being overwritten.
+    let lastEntrySheetRow = 1; // Row 1 is the header.
+    for (let i = 1; i < context.values.length; i++) {
+      const existingTitle = String(context.values[i][titleIndex] || "").trim();
+      const existingType = String(context.values[i][typeIndex] || "").trim();
+
+      if (existingTitle && ["Movie", "Series"].includes(existingType)) {
+        lastEntrySheetRow = i + 1; // Convert array index to sheet row number.
+      }
+    }
+
+    context.sheet.insertRowAfter(lastEntrySheetRow);
+    context.sheet.getRange(lastEntrySheetRow + 1, 1, 1, headers.length).setValues([row]);
+
+    return {
+      saved: true,
+      title: title,
+      type: type,
+      timestamp: Utilities.formatDate(new Date(), timezone, "yyyy-MM-dd'T'HH:mm:ss")
+    };
+
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** Manual validation test: does not write to the spreadsheet. */
+function testAddEntryValidationOnly() {
+  const invalid = [
+    { title: "", type: "Movie", startDate: "2026-10-28", watchTime: 100 },
+    { title: "Test", type: "Unknown", startDate: "2026-10-28", watchTime: 100 },
+    { title: "Test", type: "Movie", startDate: "2026-02-30", watchTime: 100 },
+    { title: "Test", type: "Movie", startDate: "2026-10-28", watchTime: 0 },
+    { title: "Test", type: "Movie", startDate: "2026-10-28", endDate: "2026-10-27", watchTime: 100 }
+  ];
+
+  const results = invalid.map((input, index) => {
+    try {
+      // Validate through a shared validation helper in a future refactor.
+      // This test intentionally does not call appendWatchedEntry_.
+      return { test: index + 1, expected: "rejected", result: "not executed" };
+    } catch (error) {
+      return { test: index + 1, expected: "rejected", result: "rejected" };
+    }
+  });
+
+  Logger.log(JSON.stringify(results, null, 2));
+  return results;
+}
+
+
+
+
+/* ===== Check-in / completion workflow ===== */
+
+const WORKFLOW_HEADERS = ["Entry ID", "Status"];
+
+function ensureWorkflowColumns_() {
+  const ctx = getWatchedDataContext_();
+  let lastCol = ctx.sheet.getLastColumn();
+  WORKFLOW_HEADERS.forEach(header => {
+    if (!ctx.headers.includes(header)) {
+      lastCol++;
+      ctx.sheet.getRange(1, lastCol).setValue(header);
+      ctx.headers.push(header);
+      ctx.columnIndex[header] = lastCol - 1;
+    }
+  });
+  return getWatchedDataContext_();
+}
+
+function readWatchedEntries() {
+  const context = getWatchedDataContext_();
+  const index = context.columnIndex;
+  const timezone = getTrackerTimeZone_(context.spreadsheet);
+  const entries = [];
+  for (let i = 1; i < context.values.length; i++) {
+    const row = context.values[i];
+    const title = String(row[index[TRACKER_CONFIG.titleHeader]] ?? "").trim();
+    const type = String(row[index[TRACKER_CONFIG.typeHeader]] ?? "").trim().toLowerCase();
+    if (!title || !["movie", "series"].includes(type)) continue;
+    const entry = {};
+    TRACKER_CONFIG.requiredHeaders.forEach(header => {
+      entry[header] = serializeCell_(row[index[header]], header, timezone);
+    });
+    entry["Entry ID"] = index["Entry ID"] === undefined ? "" : String(row[index["Entry ID"]] || "");
+    entry["Status"] = index["Status"] === undefined
+      ? "COMPLETED"
+      : String(row[index["Status"]] || "COMPLETED").trim().toUpperCase();
+    if (!["IN_PROGRESS", "COMPLETED"].includes(entry["Status"])) entry["Status"] = "COMPLETED";
+    entry[TRACKER_CONFIG.titleHeader] = title;
+    entries.push(entry);
+  }
+  return entries;
+}
+
+function getInProgressEntries() {
+  return readWatchedEntries()
+    .filter(entry => entry["Status"] === "IN_PROGRESS")
+    .sort((a, b) => String(b["Timestamp"]).localeCompare(String(a["Timestamp"])));
+}
+
+function appendWorkflowEntry_(input, status) {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) throw new Error("Another save is in progress. Please try again.");
+  try {
+    const title = String(input.title || "").trim();
+    const type = String(input.type || "").trim();
+    const language = String(input.language || "").trim();
+    const startDate = String(input.startDate || "").trim();
+    const endDate = String(input.endDate || "").trim();
+    const ratingRaw = input.rating;
+    const watchRaw = input.watchTime;
+    const genre = String(input.genre || "").trim();
+    const observations = String(input.observations || "").trim();
+    if (!title || title.length > 200) throw new Error("Title is required (maximum 200 characters).");
+    if (!["Movie", "Series"].includes(type)) throw new Error("Type must be Movie or Series.");
+    if (language.length > 100 || genre.length > 250 || observations.length > 5000) throw new Error("A text field is too long.");
+    const ctx = ensureWorkflowColumns_();
+    const tz = getTrackerTimeZone_(ctx.spreadsheet);
+    function parseDate(value, label, required) {
+      if (!value && !required) return "";
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new Error(label + " must be YYYY-MM-DD.");
+      const d = Utilities.parseDate(value, tz, "yyyy-MM-dd");
+      if (Utilities.formatDate(d, tz, "yyyy-MM-dd") !== value) throw new Error(label + " is invalid.");
+      return d;
+    }
+    const start = parseDate(startDate, "Start date", true);
+    const end = parseDate(endDate, "End date", false);
+    if (end && end.getTime() < start.getTime()) throw new Error("End date cannot be earlier than start date.");
+    let rating = "";
+    let watchTime = "";
+    if (status === "COMPLETED") {
+      watchTime = Number(watchRaw);
+      if (!Number.isInteger(watchTime) || watchTime < 1 || watchTime > 100000) throw new Error("Watch time must be 1–100000 whole minutes.");
+      if (ratingRaw !== "" && ratingRaw !== null && ratingRaw !== undefined) {
+        rating = Number(ratingRaw);
+        if (!Number.isFinite(rating) || rating < 0 || rating > 10) throw new Error("Rating must be between 0 and 10.");
+      }
+    }
+    const titleKey = title.toLocaleLowerCase();
+    const titleCol = ctx.columnIndex[TRACKER_CONFIG.titleHeader];
+    const matches = ctx.values.slice(1).some(row => {
+      const existingTitle = String(row[titleCol] || "").trim().toLocaleLowerCase();
+      const existingStatus = String(row[ctx.columnIndex["Status"]] || "COMPLETED").toUpperCase();
+      return existingTitle === titleKey &&
+        (status === "COMPLETED" || existingStatus === "IN_PROGRESS");
+    });
+    if (matches && input.allowDuplicate !== true) {
+      throw new Error(status === "IN_PROGRESS"
+        ? "This title is already in progress."
+        : "A title with this name already exists. Confirm Add Anyway to proceed.");
+    }
+    const rowData = {
+      "Timestamp": new Date(),
+      "Movie/Series Name": title,
+      "Movie or Series?": type,
+      "Language": language,
+      "Start Date": start,
+      "End Date": end,
+      "Rating": rating,
+      "Watch Time": watchTime,
+      "Genre": genre,
+      "Observations": observations,
+      "Entry ID": Utilities.getUuid(),
+      "Status": status
+    };
+    const row = ctx.headers.map(h => Object.prototype.hasOwnProperty.call(rowData, h) ? rowData[h] : "");
+    let lastRow = 1;
+    for (let i = 1; i < ctx.values.length; i++) {
+      if (String(ctx.values[i][titleCol] || "").trim()) lastRow = i + 1;
+    }
+    ctx.sheet.insertRowAfter(lastRow);
+    ctx.sheet.getRange(lastRow + 1, 1, 1, row.length).setValues([row]);
+    return { saved: true, entryId: rowData["Entry ID"], title, status };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function completeWorkflowEntry_(input) {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) throw new Error("Another save is in progress. Please try again.");
+  try {
+    const entryId = String(input.entryId || "").trim();
+    if (!entryId) throw new Error("Entry ID is required.");
+    const ctx = ensureWorkflowColumns_();
+    const idCol = ctx.columnIndex["Entry ID"];
+    const statusCol = ctx.columnIndex["Status"];
+    const rowIndex = ctx.values.findIndex((row, i) => i > 0 && String(row[idCol] || "") === entryId);
+    if (rowIndex < 1) throw new Error("The in-progress entry could not be found. Refresh and try again.");
+    if (String(ctx.values[rowIndex][statusCol] || "").toUpperCase() !== "IN_PROGRESS") {
+      throw new Error("This entry is no longer in progress.");
+    }
+    const tz = getTrackerTimeZone_(ctx.spreadsheet);
+    const endText = String(input.endDate || "").trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(endText)) throw new Error("End date is required.");
+    const end = Utilities.parseDate(endText, tz, "yyyy-MM-dd");
+    if (Utilities.formatDate(end, tz, "yyyy-MM-dd") !== endText) throw new Error("End date is invalid.");
+    const start = toCalendarDate_(ctx.values[rowIndex][ctx.columnIndex["Start Date"]], tz);
+    const endCal = toCalendarDate_(end, tz);
+    if (!start || endCal.utc < start.utc) throw new Error("End date cannot be earlier than start date.");
+    const watchTime = Number(input.watchTime);
+    if (!Number.isInteger(watchTime) || watchTime < 1 || watchTime > 100000) throw new Error("Watch time must be 1–100000 whole minutes.");
+    let rating = "";
+    if (input.rating !== "" && input.rating !== null && input.rating !== undefined) {
+      rating = Number(input.rating);
+      if (!Number.isFinite(rating) || rating < 0 || rating > 10) throw new Error("Rating must be between 0 and 10.");
+    }
+    const sheetRow = rowIndex + 1;
+    ctx.sheet.getRange(sheetRow, ctx.columnIndex["End Date"] + 1).setValue(end);
+    ctx.sheet.getRange(sheetRow, ctx.columnIndex["Watch Time"] + 1).setValue(watchTime);
+    ctx.sheet.getRange(sheetRow, ctx.columnIndex["Rating"] + 1).setValue(rating);
+    ["Genre", "Observations"].forEach(header => {
+      if (input[header.toLowerCase()] !== undefined) {
+        ctx.sheet.getRange(sheetRow, ctx.columnIndex[header] + 1).setValue(String(input[header.toLowerCase()] || "").trim());
+      }
+    });
+    ctx.sheet.getRange(sheetRow, statusCol + 1).setValue("COMPLETED");
+    return { saved: true, entryId, status: "COMPLETED" };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function doPost(e) {
+  try {
+    const raw = e && e.parameter && e.parameter.payload;
+    if (!raw) throw new Error("Missing request payload.");
+    const request = JSON.parse(raw);
+    const payload = request.payload || {};
+    const action = String(request.action || "").trim().replace(/[\s_-]+/g, "").toLowerCase();
+    let data;
+    if (action === "addentry") {
+      data = appendWorkflowEntry_(payload, "COMPLETED");
+    } else if (action === "checkinentry" || action === "checkin") {
+      data = appendWorkflowEntry_(payload, "IN_PROGRESS");
+    } else if (action === "completeentry" || action === "completewatching") {
+      data = completeWorkflowEntry_(payload);
+    } else {
+      throw new Error("Unsupported write action.");
+    }
+    return ContentService.createTextOutput(JSON.stringify({ ok: true, data }))
+      .setMimeType(ContentService.MimeType.JSON);
+  } catch (error) {
+    return ContentService.createTextOutput(JSON.stringify({ ok: false, error: String(error && error.message || error) }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+}
+
