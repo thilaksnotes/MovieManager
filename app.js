@@ -209,26 +209,50 @@ async function saveLiveEntry(entry, allowDuplicate = false) {
   function setModeStatus(mode) {
     const live = mode === "live";
     $("#sidebarModeTitle").textContent = live ? "Connected" : "Preview mode";
-    $("#sidebarModeDetail").textContent = live ? "Google Sheets read-only" : "Sample data only";
-    $("#topStatus").innerHTML = `<span></span> ${live ? "LIVE READ-ONLY" : "PREVIEW"}`;
-    $("#bannerTitle").textContent = live ? "Read-only connection" : "Frontend preview";
-    $("#bannerMessage").textContent = live
-      ? "Dashboard and history are loaded from Google Sheets. New entries can be saved to your spreadsheet."
-      : "this version uses sample data in your browser. It is not connected to Google Sheets, and adding entries here will not update your spreadsheet.";
+    $("#sidebarModeDetail").textContent = live ? "Google Sheets" : "Sample data only";
     $("#chartNote").textContent = live ? "From spreadsheet date-allocation calculations" : "Sample monthly distribution";
   }
 
   function renderStats() {
     const summary = dashboardData.summary || {};
-    $("#statEntries").textContent = Number(summary.totalViewingEntries || 0).toLocaleString("en-IN");
-    $("#statMovies").textContent = Number(summary.movieEntries || 0).toLocaleString("en-IN");
-    $("#statSeries").textContent = Number(summary.seriesEntries || 0).toLocaleString("en-IN");
-    $("#statTime").textContent = formatMinutes(summary.totalWatchMinutes);
     $("#trendTotal").textContent = formatMinutes(summary.totalWatchMinutes);
-    const rating = Number(summary.averageRating);
-    $("#statRating").textContent = Number.isFinite(rating) ? rating.toFixed(1) : "—";
-    $("#ratedCount").textContent = `${Number(summary.ratedEntries || 0)} rated ${Number(summary.ratedEntries || 0) === 1 ? "entry" : "entries"}`;
-    $(".rating-meter span").style.width = `${Math.min(100, Math.max(0, (Number.isFinite(rating) ? rating : 0) * 10))}%`;
+
+    // Calculate from the full history returned by the API rather than trusting
+    // a potentially stale/pre-rounded summary value.
+    const ratedEntries = entries.filter(entry =>
+      entry.rating !== "" && entry.rating !== null && entry.rating !== undefined &&
+      Number.isFinite(Number(entry.rating))
+    );
+    const average = ratedEntries.length
+      ? ratedEntries.reduce((total, entry) => total + Number(entry.rating), 0) / ratedEntries.length
+      : NaN;
+    $("#statRating").textContent = Number.isFinite(average) ? average.toFixed(1) : "—";
+    $("#ratedCount").textContent = `${ratedEntries.length} rated ${ratedEntries.length === 1 ? "entry" : "entries"}`;
+    $(".rating-meter span").style.width = `${Math.min(100, Math.max(0, Number.isFinite(average) ? average * 10 : 0))}%`;
+    $(".rating-stars").setAttribute("aria-label",
+      Number.isFinite(average) ? `Average rating ${average.toFixed(1)} out of 10` : "No ratings yet");
+
+    const trend = Array.isArray(dashboardData.monthlyTrend) ? dashboardData.monthlyTrend : [];
+    const lastFourMonths = trend.slice(-4);
+    const monthlyCards = lastFourMonths.map(month => {
+      const monthEntries = entries.filter(entry => {
+        const ratingDate = getEndDate(entry);
+        return ratingDate && ratingDate.slice(0, 7) === month.month &&
+          entry.rating !== "" && entry.rating !== null && entry.rating !== undefined &&
+          Number.isFinite(Number(entry.rating));
+      });
+      const monthAverage = monthEntries.length
+        ? monthEntries.reduce((total, entry) => total + Number(entry.rating), 0) / monthEntries.length
+        : NaN;
+      return `<article class="stat-card month-stat-card">
+        <div class="stat-top"><span>${escapeHtml(monthLabel(month.month))}</span><span class="stat-symbol violet">◷</span></div>
+        <div class="stat-value compact">${escapeHtml(formatMinutes(month.watchMinutes || 0))}</div>
+        <div class="stat-foot">Watch time</div>
+        <div class="month-rating"><span>Average rating</span><strong>${Number.isFinite(monthAverage) ? monthAverage.toFixed(1) + " / 10" : "—"}</strong></div>
+        <div class="month-rating-foot">${monthEntries.length} ${monthEntries.length === 1 ? "rated title" : "rated titles"}</div>
+      </article>`;
+    }).join("");
+    $("#monthlyStats").innerHTML = monthlyCards || `<div class="empty-months">Monthly statistics will appear when watch history is available.</div>`;
 
     const current = dashboardData.currentMonth || {};
     $("#currentMonthLabel").textContent = `${monthLabel(current.month)} watch time`;
@@ -476,10 +500,9 @@ $("#addAnyway").addEventListener("click", async () => {
     setModeStatus("preview");
     renderAll();
 
-    // Intentionally disabled until API deployment is explicitly approved.
+    // Load the live dashboard and watch history when the API is configured.
     if (API_CONFIG.enabled && API_CONFIG.url) {
       try {
-        $("#bannerMessage").textContent = "Loading read-only data from Google Sheets…";
         await loadLiveReadData();
       } catch (error) {
         setModeStatus("preview");
