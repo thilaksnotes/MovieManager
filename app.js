@@ -8,7 +8,7 @@
 
   const API_CONFIG = {
     enabled: true,
-    url: "https://script.google.com/macros/s/AKfycbzG24qcqXcwByGQjJwzje8muUraY1xFiGrswbr8pLNSl_lZioq__74RZWU4lh69cNpw/exec"
+    url: "https://script.google.com/macros/s/AKfycbzHltMfXjsKxuu0sEn7ljPYpDez4Eq3Rto7gpcfIOtMgCDWHHyEvXeJUu7N62mfeai3/exec"
   };
 
   const SAMPLE_DASHBOARD = {
@@ -453,10 +453,14 @@ async function saveLiveEntry(entry, allowDuplicate = false) {
     const form = $("#addForm");
     if (!form.reportValidity()) return null;
     const formData = new FormData(form);
-    const title = String(formData.get("title") || "").trim();
-    const startDate = String(formData.get("startDate") || "");
-    const endDate = String(formData.get("endDate") || "");
-    const ratingRaw = String(formData.get("rating") || "").trim();
+    // Disabled controls are intentionally omitted by FormData. During completion,
+    // title/type/language/start date are locked, so read their DOM values directly.
+    const title = String($("#titleName").value || "").trim();
+    const type = String($("#titleType").value || "");
+    const language = String($("#titleLanguage").value || "").trim();
+    const startDate = String($("#startDate").value || "");
+    const endDate = String($("#endDate").value || "");
+    const ratingRaw = String($("#rating").value || "").trim();
     const checkingIn = entryMode === "IN_PROGRESS";
     const watchTime = checkingIn ? "" : Number(formData.get("watchTime"));
     if (!title) { $("#titleName").focus(); showToast("Enter a title name."); return null; }
@@ -474,8 +478,8 @@ async function saveLiveEntry(entry, allowDuplicate = false) {
       $("#rating").focus(); showToast("Rating must be between 0 and 10."); return null;
     }
     return {
-      title, type: String(formData.get("type")),
-      language: String(formData.get("language") || "").trim(),
+      title, type,
+      language,
       startDate, endDate: checkingIn ? "" : endDate,
       rating: checkingIn ? "" : rating, watchTime,
       genre: String(formData.get("genre") || "").trim(),
