@@ -226,3 +226,21 @@ textarea.text-input { resize: vertical; min-height: 95px; }
 .month-change.positive { color:#81dfb9; background:#1d3a32; }
 .month-change.negative { color:#f0adad; background:#3a252c; }
 .month-change.neutral { color:#a9b5c8; background:#222b3b; }
+
+/* Monthly dashboard summary tiles */
+.monthly-stats-grid { margin-top: 4px; }
+.month-stat-card { min-height: 142px; }
+.month-stat-card .stat-value { margin-top: 13px; }
+.month-rating { display:flex; align-items:baseline; justify-content:space-between; gap:8px; margin-top:13px; padding-top:10px; border-top:1px solid var(--border); color:var(--muted); font-size:11px; }
+.month-rating strong { color:#e8eaf2; font-size:14px; white-space:nowrap; }
+.month-rating-foot { margin-top:4px; color:#76839a; font-size:10px; }
+.empty-months { color:var(--muted); font-size:12px; padding:18px; }
+@media (max-width: 900px) {
+  .monthly-stats-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
+@media (max-width: 520px) {
+  .monthly-stats-grid { grid-template-columns: 1fr 1fr; gap:9px; }
+  .month-stat-card { padding:13px; }
+  .month-stat-card .stat-value { font-size:20px; }
+  .month-rating strong { font-size:12px; }
+}
