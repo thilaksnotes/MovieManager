@@ -59,6 +59,9 @@
   let dashboardData = structuredClone(SAMPLE_DASHBOARD);
   let entries = SAMPLE_ENTRIES.map(entry => ({ ...entry }));
   let pendingEntry = null;
+  let inProgressEntries = [];
+  let entryMode = "COMPLETED";
+  let completingEntry = null;
   let toastTimer = null;
 
   const $ = selector => document.querySelector(selector);
@@ -112,7 +115,9 @@
       watchTime: Number(raw["Watch Time"] ?? raw.watchTime ?? 0),
       genre: String(raw.Genre ?? raw.genre ?? "").trim(),
       observations: String(raw.Observations ?? raw.observations ?? ""),
-      timestamp: String(raw.Timestamp ?? raw.timestamp ?? "")
+      timestamp: String(raw.Timestamp ?? raw.timestamp ?? ""),
+      entryId: String(raw["Entry ID"] ?? raw.entryId ?? ""),
+      status: String(raw.Status ?? raw.status ?? "COMPLETED").toUpperCase()
     };
   }
 
@@ -151,6 +156,8 @@ async function postApiAction(action, payload) {
 
 async function saveLiveEntry(entry, allowDuplicate = false) {
   const beforeCount = entries.length;
+  const wasCompleting = !!completingEntry;
+  const wasCheckIn = entryMode === "IN_PROGRESS";
   const submitButton = $("#addForm button[type='submit']");
   const addAnywayButton = $("#addAnyway");
 
@@ -159,25 +166,27 @@ async function saveLiveEntry(entry, allowDuplicate = false) {
   submitButton.textContent = "Saving to Google Sheets…";
 
   try {
-    await postApiAction("addEntry", {
-      ...entry,
-      allowDuplicate
-    });
+    const action = completingEntry ? "completeEntry" : entryMode === "IN_PROGRESS" ? "checkInEntry" : "addEntry";
+    const payload = completingEntry
+      ? { entryId: completingEntry.entryId, endDate: entry.endDate, watchTime: entry.watchTime, rating: entry.rating, genre: entry.genre, observations: entry.observations }
+      : { ...entry, allowDuplicate };
+    await postApiAction(action, payload);
 
     // Allow the sheet write to complete before refreshing.
     await new Promise(resolve => setTimeout(resolve, 700));
     await loadLiveReadData();
 
-    if (entries.length <= beforeCount) {
-      throw new Error(
-        "The save could not be confirmed. Check Google Sheets before retrying, to avoid adding a duplicate."
-      );
-    }
+    const confirmed = wasCompleting
+      ? !inProgressEntries.some(item => item.entryId === completingEntry.entryId)
+      : wasCheckIn
+        ? inProgressEntries.some(item => item.title.toLowerCase() === entry.title.toLowerCase())
+        : entries.length > beforeCount;
+    if (!confirmed) throw new Error("The save could not be confirmed. Refresh and check the spreadsheet before retrying.");
 
     resetForm();
     closeDuplicateModal();
-    navigate("history");
-    showToast("Entry saved to Google Sheets.");
+    navigate(wasCompleting || wasCheckIn ? "dashboard" : "history");
+    showToast(wasCompleting ? "Watch entry completed." : wasCheckIn ? "Check-in saved." : "Entry saved to Google Sheets.");
   } catch (error) {
     showToast(
       `Save could not be confirmed: ${error.message}. Check the sheet before retrying.`
@@ -191,12 +200,14 @@ async function saveLiveEntry(entry, allowDuplicate = false) {
 
   
   async function loadLiveReadData() {
-    const [dashboardResponse, historyResponse] = await Promise.all([
+    const [dashboardResponse, historyResponse, inProgressResponse] = await Promise.all([
       getApiResponse("dashboard"),
-      getApiResponse("recentHistory", { limit: 200 })
+      getApiResponse("recentHistory", { limit: 200 }),
+      getApiResponse("inProgress")
     ]);
     const dashboard = dashboardResponse.data;
     const history = historyResponse.data;
+    inProgressEntries = Array.isArray(inProgressResponse.data) ? inProgressResponse.data.map(normalizeSheetEntry) : [];
     if (!dashboard?.summary || !Array.isArray(dashboard.monthlyTrend) || !Array.isArray(history)) {
       throw new Error("The API response did not match the expected data contract.");
     }
@@ -294,12 +305,67 @@ async function saveLiveEntry(entry, allowDuplicate = false) {
   }
 
   function renderRecent() {
-    const recent = sortedEntries().slice(0, 5);
+    const recent = sortedEntries(entries.filter(entry => entry.status !== "IN_PROGRESS")).slice(0, 5);
     $("#recentRows").innerHTML = recent.length ? recent.map(entry => `
       <tr><td>${titleMarkup(entry)}</td><td>${typeMarkup(entry.type)}</td>
       <td>${escapeHtml(entry.language || "—")}</td><td>${ratingMarkup(entry.rating)}</td>
       <td>${escapeHtml(formatDate(getEndDate(entry)))}</td></tr>`).join("")
       : '<tr><td colspan="5" class="recent-empty">No watch entries are available. Check the Google Sheets connection or add a title.</td></tr>';
+  }
+
+  function renderInProgress() {
+    const panel = $("#inProgressPanel");
+    const list = $("#inProgressList");
+    if (!panel || !list) return;
+    panel.hidden = inProgressEntries.length === 0;
+    $("#inProgressCount").textContent = `${inProgressEntries.length} IN PROGRESS`;
+    list.innerHTML = inProgressEntries.map(entry => `
+      <div class="in-progress-item">
+        <div class="in-progress-poster">${escapeHtml((entry.title || "?").charAt(0).toUpperCase())}</div>
+        <div class="in-progress-info"><strong>${escapeHtml(entry.title)}</strong>
+          <span>${escapeHtml(entry.type)} · ${escapeHtml(entry.language || "Language not specified")} · Started ${escapeHtml(formatDate(entry.startDate))}</span></div>
+        <button class="secondary-btn complete-entry-btn" data-entry-id="${escapeHtml(entry.entryId)}">Complete watching</button>
+      </div>`).join("");
+    list.querySelectorAll(".complete-entry-btn").forEach(button => {
+      button.addEventListener("click", () => beginCompletion(button.dataset.entryId));
+    });
+  }
+
+  function beginCompletion(entryId) {
+    const entry = inProgressEntries.find(item => item.entryId === entryId);
+    if (!entry) return;
+    completingEntry = entry;
+    entryMode = "COMPLETED";
+    $("#addForm").reset();
+    $("#titleName").value = entry.title;
+    $("#titleType").value = entry.type;
+    $("#titleLanguage").value = entry.language;
+    $("#startDate").value = entry.startDate;
+    $("#genre").value = entry.genre;
+    $("#observations").value = entry.observations;
+    $("#endDate").value = new Date().toISOString().slice(0, 10);
+    setEntryModeUI();
+    navigate("add");
+  }
+
+  function setEntryModeUI() {
+    const checkingIn = entryMode === "IN_PROGRESS";
+    $("#endDate").required = !checkingIn;
+    $("#watchTime").required = !checkingIn;
+    $("#endDate").disabled = checkingIn;
+    $("#rating").disabled = checkingIn;
+    $("#watchTime").disabled = checkingIn;
+    ["#titleName", "#titleType", "#titleLanguage", "#startDate"].forEach(selector => {
+      $(selector).disabled = !!completingEntry;
+    });
+    $("#endDate").parentElement.hidden = checkingIn;
+    $("#rating").closest(".field-row").hidden = checkingIn;
+    $("#modeCompleted").classList.toggle("active", !checkingIn);
+    $("#modeCheckIn").classList.toggle("active", checkingIn);
+    $("#addForm button[type='submit']").innerHTML = completingEntry ? "Complete entry <span>→</span>" : checkingIn ? "Check in <span>→</span>" : "Review entry <span>→</span>";
+    $(".form-footnote").textContent = checkingIn
+      ? "This saves an in-progress entry. Add runtime and rating when you finish watching."
+      : "Completed entries are included in your watch history and statistics.";
   }
 
   function populateLanguages() {
@@ -332,6 +398,7 @@ async function saveLiveEntry(entry, allowDuplicate = false) {
     renderStats();
     renderChart();
     renderRecent();
+    renderInProgress();
     populateLanguages();
     renderHistory();
   }
@@ -363,6 +430,9 @@ async function saveLiveEntry(entry, allowDuplicate = false) {
   function resetForm() {
     $("#addForm").reset();
     pendingEntry = null;
+    completingEntry = null;
+    entryMode = "COMPLETED";
+    setEntryModeUI();
   }
 
   function closeDuplicateModal() {
@@ -387,7 +457,8 @@ async function saveLiveEntry(entry, allowDuplicate = false) {
     const startDate = String(formData.get("startDate") || "");
     const endDate = String(formData.get("endDate") || "");
     const ratingRaw = String(formData.get("rating") || "").trim();
-    const watchTime = Number(formData.get("watchTime"));
+    const checkingIn = entryMode === "IN_PROGRESS";
+    const watchTime = checkingIn ? "" : Number(formData.get("watchTime"));
     if (!title) { $("#titleName").focus(); showToast("Enter a title name."); return null; }
     if (endDate && startDate && endDate < startDate) {
       $("#endDate").setCustomValidity("End date cannot be earlier than start date.");
@@ -395,17 +466,18 @@ async function saveLiveEntry(entry, allowDuplicate = false) {
       $("#endDate").setCustomValidity("");
       return null;
     }
-    if (!Number.isInteger(watchTime) || watchTime < 1 || watchTime > 100000) {
+    if (!checkingIn && (!Number.isInteger(watchTime) || watchTime < 1 || watchTime > 100000)) {
       $("#watchTime").focus(); showToast("Watch time must be a whole number of minutes."); return null;
     }
     const rating = ratingRaw === "" ? "" : Number(ratingRaw);
-    if (rating !== "" && (!Number.isFinite(rating) || rating < 0 || rating > 10)) {
+    if (!checkingIn && rating !== "" && (!Number.isFinite(rating) || rating < 0 || rating > 10)) {
       $("#rating").focus(); showToast("Rating must be between 0 and 10."); return null;
     }
     return {
       title, type: String(formData.get("type")),
       language: String(formData.get("language") || "").trim(),
-      startDate, endDate, rating, watchTime,
+      startDate, endDate: checkingIn ? "" : endDate,
+      rating: checkingIn ? "" : rating, watchTime,
       genre: String(formData.get("genre") || "").trim(),
       observations: String(formData.get("observations") || "").trim()
     };
@@ -430,6 +502,8 @@ async function saveLiveEntry(entry, allowDuplicate = false) {
   }
 
   function bindEvents() {
+    $("#modeCompleted").addEventListener("click", () => { completingEntry = null; entryMode = "COMPLETED"; setEntryModeUI(); });
+    $("#modeCheckIn").addEventListener("click", () => { completingEntry = null; entryMode = "IN_PROGRESS"; setEntryModeUI(); });
     $$("[data-view]").forEach(button => button.addEventListener("click", () => navigate(button.dataset.view)));
     $$("[data-go]").forEach(button => button.addEventListener("click", () => navigate(button.dataset.go)));
     $("#mobileMenu").addEventListener("click", () => $("#sidebar").classList.toggle("open"));
@@ -492,6 +566,7 @@ $("#addAnyway").addEventListener("click", async () => {
 
   async function init() {
     bindEvents();
+    setEntryModeUI();
     setModeStatus("loading", "Connecting to Google Sheets…");
     renderAll();
 

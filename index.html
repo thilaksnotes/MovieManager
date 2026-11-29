@@ -52,6 +52,11 @@
           <article class="stat-card monthly-stat-card"><div class="stat-top"><span id="monthLabel3">Month</span><span class="stat-symbol green">◷</span></div><div class="stat-value compact" id="monthTime3">—</div><div class="stat-foot" id="monthRating3">Average rating —</div></article>
         </div>
 
+        <section class="panel in-progress-panel" id="inProgressPanel" hidden>
+          <div class="panel-heading"><div><h2>Currently watching</h2><p>Pick up where you left off</p></div><span class="small-tag" id="inProgressCount">0 IN PROGRESS</span></div>
+          <div class="in-progress-list" id="inProgressList"></div>
+        </section>
+
         <div class="content-grid">
           <article class="panel trend-panel">
             <div class="panel-heading"><div><h2>Viewing overview</h2><p>How your watch time adds up</p></div><span class="small-tag" id="connectionTag">LOADING</span></div>
@@ -91,6 +96,10 @@
         <div class="form-layout">
           <article class="panel form-panel">
             <form id="addForm">
+              <div class="entry-mode-switch">
+                <button type="button" class="mode-choice active" id="modeCompleted">Add completed</button>
+                <button type="button" class="mode-choice" id="modeCheckIn">Check in (in progress)</button>
+              </div>
               <div class="form-section-title"><span>01</span><div><h2>Title details</h2><p>The basics of your watch entry</p></div></div>
               <label class="field-label" for="titleName">Movie or series name <b>*</b></label><input class="text-input" id="titleName" name="title" placeholder="e.g. Paatal Lok S2" required maxlength="180">
               <div class="field-row"><div><label class="field-label" for="titleType">Type <b>*</b></label><select class="text-input" id="titleType" name="type" required><option value="Movie">Movie</option><option value="Series">Series</option></select></div><div><label class="field-label" for="titleLanguage">Language <b>*</b></label><input class="text-input" id="titleLanguage" name="language" placeholder="e.g. Hindi" required maxlength="60"></div></div>
